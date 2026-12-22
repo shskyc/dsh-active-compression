@@ -22,6 +22,8 @@ export interface Config {
   losslessToolArchive?: boolean
   /** Automatic cost-guarded micro cuts of old dialogue chunks (the small-knife layer). */
   microCut?: boolean
+  /** 只读的 Fresh 工具结果影子评估；默认关闭，绝不改写表面。 */
+  freshShadow?: boolean
   /**
    * independent folds a thinking block on its own; with-tools keeps it until the tool pairs of
    * the same assistant message fold, for providers that reject a thinking block whose tool calls vanished.
@@ -93,6 +95,7 @@ export const Config = z.object({
   overrideOfficialDock: z.boolean().default(true).volatile(),
   losslessToolArchive: z.boolean().default(true).volatile(),
   microCut: z.boolean().default(true).volatile(),
+  freshShadow: z.boolean().default(false).volatile(),
   thinkingMode: z.union([z.const('independent'), z.const('with-tools')]).default('independent').volatile(),
   // 设置页的数字字段一律不设 schema 默认值：空值才能显示默认值提示，内置值由 resolveConfig 填充。
   l1: z.number().step(1).min(0).volatile(),
@@ -128,6 +131,7 @@ export interface ResolvedConfig {
   readonly overrideOfficialDock: boolean
   readonly losslessToolArchive: boolean
   readonly microCut: boolean
+  readonly freshShadow: boolean
   readonly thinkingMode: 'independent' | 'with-tools'
   readonly lines: Readonly<Pick<AccParams, 'l1' | 'l2' | 'l3'>>
   readonly l1Unit: TokenUnit
@@ -198,6 +202,7 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     overrideOfficialDock: config.overrideOfficialDock ?? true,
     losslessToolArchive: config.losslessToolArchive ?? true,
     microCut: config.microCut ?? true,
+    freshShadow: config.freshShadow ?? false,
     thinkingMode: config.thinkingMode ?? 'independent',
     lines: Object.freeze(lines),
     l1Unit: config.l1Unit ?? 'percent',

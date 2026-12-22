@@ -125,12 +125,12 @@ ACC 0.7 在 normal/strong 摘要之外增加两个互补层次：
 1. **无损工具归档（`losslessToolArchive`，默认开启）**
    - `compress_context` 折叠工具结果前，把长度 ≥512 字符的原始工具文本用 zstd 写入本地 SQLite 账本；surface 上保留调用并留下 `[已归档] #id tool … sha256:…` 墓碑。
    - 账本 schema、墓碑格式与 `context-tomb-stone` 兼容；默认位于 `%LOCALAPPDATA%\context-tomb-stone\ledger.sqlite`，可用 `ACC_TOMBSTONE_DB` 或 `ACC_TOMBSTONE_HOME` 改位置，外部 `ctm list/show` 可读取。
-   - 新增只读工具 `read_archived_tool(id)`：仅能取回当前会话的归档原文。它不压缩、不重写历史；强制轮仍只允许 `compress_context`。
+   - 只读工具 `read_archived_tool(id, query?, startLine?, maxLines?)`：仅能读取当前会话的归档原文。只传 `id` 时逐字节返回整份原文；`query` 依次尝试精确短语、±2行全词、部分词并明确披露匹配强度；`startLine/maxLines` 返回带行号的切片，越界会钳制并说明；恢复正文包裹在不可信数据信任框内并转义伪造分隔符。它不压缩、不重写历史；强制轮仍只允许 `compress_context`。`toFile` 暂未实现（评审建议 P2、默认关）。
    - 归档写入失败时本次压缩在提交前失败（`ACC_ARCHIVE_FAILED`），不会静默丢弃工具原文。
    - 压缩记录持久化 `archivedToolCount / archivedRawBytes / archivedTombBytes`（旧日志可缺省）；挂件据此聚合显示墓碑总览条与逐条墓碑标签。
    - 源码 `src/tombstone.ts`，最小归档实现来自 MIT 许可的 context-tomb-stone。
 2. **自动小刀（`microCut`，默认开启）**
-   - 在上下文超过 `max(24k, l1×45%)`（1M 窗口默认约 180k）且未到 L3 时，由 Host 自动把靠后的 8k–32k 旧对话段替换为一张本地确定性提取卡；不调用模型。
+   - 在上下文超过 `max(24k, l1×45%)`（1M 窗口 l1=30% 时约 135k）且未到 L3 时，由 Host 自动把靠后的 8k–32k 旧对话段替换为一张本地确定性提取卡；不调用模型。
    - 卡片刻意有损：优先保留用户约束、决定、报错、路径、命令、数字事实与待办，并受 3200 字符预算限制。
    - 成本守卫吸收 `dsh-live-compact-x`：至少 8k 净收益；缓存重写回本 ≤8 个模型请求（命中价按 0.1× 计）；两次小刀之间至少新增 30k 对话 token；只切受保护尾部之前、最后一个摘要之后的连续旧块。
    - 小刀记录为 `method: "micro"`，不增加普通/强力/强制计数，也不代替模型在 normal/strong/forced `compress_context` 前写会话检查点。它使用 `acc/compress` 同一写入组与投影，后续 normal/strong 可继续整理。
@@ -139,6 +139,13 @@ ACC 0.7 在 normal/strong 摘要之外增加两个互补层次：
    - 保持原有语义压缩与检查点规则。若同时存在 CTM 独立插件，应先让工具结果墓碑化再做摘要；ACC 自身的归档步骤已内置这一顺序。
 
 两个开关位于设置页“压缩预算”顶部，也可在 `cordis.patch.yml` 的 `active-compression.config.losslessToolArchive` / `microCut` 设置。Host 每次工具执行/pre-step 都重新解析 volatile 包装，保存后下一次压缩或小刀判定立即生效，无需重启 DSH；`read_archived_tool` 始终保留用于读取既有账本，即使关闭新归档。`context_status` 末尾会附带 `Micro-cut diagnostic`，说明最近一次自动小刀是 below-threshold、blocked、no-candidate、rejected:growth/payback/net-gain 还是 triggered。原 `dsh-live-compact-x` 的中刀（卡片合并）与整套预设接管未并入；大刀由 ACC strong 保留。
+
+### Phase 0：审计口径、只读取回与 Fresh 影子评估
+
+- **决策—请求关联**：新的压缩记录可保存 `decision {turn, step, anchorSeq}`；统计的 `promptDropTokens` 只比较同决策锚点与首个有效后续请求，历史记录缺显式锚点时取记录前最近有效 usage。自动 micro 不再借用旧的 `compress_context` 调用；`extra*` 只计本次手动压缩的 `context_status` / `compress_context` 锚点及其后一请求，自动 micro 不计调用成本。`requestsAfter` / `avoidedTokens` 截到下一次 ACC 改写为止，仍是毛估算而非增量账单。
+- **整体缓存口径**：overview 新增 `cache`（日志可见口径）：总输入、未缓存/缓存读/写/输出、整体加权命中率、请求算术均值、含 ACC 边界的同路由相邻复用率、ACC 边界首请求数与未缓存输入。挂件历史行的“缓存”改为“稳态缓存”，因为它沿用 `prefixRetention`（跳过压缩边界），不代表整体。
+- **Fresh 影子评估（`freshShadow`，默认 false，仅配置）**：只观察 `tool/result`，在内存中用 Unicode码点/4代理量评估 4,096/8,192 两档与 `≤3072`、`≤原文37.5%` 两种预算；仅试算终端严格重复行折叠与搜索目录保留，不调用模型、不写 surface、不归档、不改事件；`context_status` 末尾显示只读 `Fresh shadow diagnostic`。重启清零，代理量不是实收 token，不用于自动改写或费用结算。
+- 本阶段不默认关闭 micro、不调整档位、不启用任何有损 Fresh 替换；跨存储故障注入、真实同任务 A/B 与任务质量盲评仍未完成。
 
 ## 第三方代码与版权声明
 

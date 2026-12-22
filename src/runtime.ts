@@ -291,7 +291,11 @@ export function runMicroCut(
     plan.data.archivedRawBytes = archiveBatch.rawBytes
     plan.data.archivedTombBytes = archiveBatch.tombBytes
   }
-  const record: AccCompressData = { ...plan.data, hints: runtime.hintCount }
+  const record: AccCompressData = {
+    ...plan.data,
+    decision: { turn: fold.turn, step: fold.step, anchorSeq: runtime.anchor?.seq ?? null },
+    hints: runtime.hintCount,
+  }
   appendPluginRecord(session, ACC_COMPRESS_RECORD_TYPE, record)
   session.append(plan.inputs)
   runtime.microLastConversationTokens = Math.max(0, conversationTokens - candidate.spanTokens + plan.data.summaryTokens)
@@ -471,6 +475,7 @@ export function compressContext(
   }
   const record: AccCompressData = {
     ...plan.data,
+    decision: { turn: fold.turn, step: fold.step, anchorSeq: runtime.anchor?.seq ?? null },
     hints: runtime.hintCount,
     ...(runtime.lastStatusTokens === null ? {} : { statusTokens: runtime.lastStatusTokens }),
   }

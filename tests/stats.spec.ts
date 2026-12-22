@@ -3,7 +3,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionSeq, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import { describe, expect, it, vi } from 'vitest'
 import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from '../src/projection.ts'
-import { collectAccStats, extractSessionAccRows, summarizeAccRows } from '../src/stats.ts'
+import { collectAccStats, extractSessionAccRows, extractSessionCacheStats, summarizeAccRows } from '../src/stats.ts'
 
 function headerOf(id: string, agentPreset?: string): SessionHeader {
   return {
@@ -169,6 +169,12 @@ describe('acc stats collection', () => {
         savedTokens: 6_500,
         avoidedTokens: 0,
         requestsAfter: 0,
+        decisionAnchorSeq: null,
+        decisionTurn: null,
+        decisionStep: null,
+        firstAfterSeq: null,
+        firstAfterCacheHit: null,
+        intervalWeightedCacheHit: null,
         promptDropTokens: null,
         prefixRetention: null,
         pageFaults: 0,
@@ -200,6 +206,12 @@ describe('acc stats collection', () => {
         savedTokens: 0,
         avoidedTokens: 0,
         requestsAfter: 0,
+        decisionAnchorSeq: null,
+        decisionTurn: null,
+        decisionStep: null,
+        firstAfterSeq: null,
+        firstAfterCacheHit: null,
+        intervalWeightedCacheHit: null,
         promptDropTokens: null,
         prefixRetention: null,
         pageFaults: 0,
@@ -301,6 +313,54 @@ describe('acc stats collection', () => {
       extraOutput: 30,
       extraCacheRead: 0,
       extraCacheWrite: 0,
+    })
+  })
+
+  it('keeps micro attribution adjacent, stops avoidedTokens at the next rewrite, and reports overall cache separately', () => {
+    const header = headerOf('audit')
+    const events: SessionEvent[] = [
+      assistantEvent(1, { input: 1_000, output: 10, tools: [{ id: 'compress-old', name: 'compress_context' }] }),
+      compressEvent(2, 2_000, { tokensBefore: 10_000, tokensAfter: 3_500 }),
+      assistantEvent(3, { input: 1_000, output: 10, cacheRead: 1_000 }),
+      compressEvent(4, 4_000, {
+        method: 'micro', tokensBefore: 2_000, tokensAfter: 1_000, summaryTokens: 100,
+        decision: { turn: 2, step: 1, anchorSeq: SessionSeq(3) },
+      }),
+      assistantEvent(5, { input: 500, output: 10, cacheRead: 1_000 }),
+      compressEvent(7, 7_000, { tokensBefore: 2_000, tokensAfter: 1_500 }),
+      assistantEvent(8, { input: 600, output: 10, cacheRead: 1_000 }),
+    ]
+    const rows = extractSessionAccRows(header, events)
+    expect(rows[0]).toMatchObject({ requestsAfter: 1, avoidedTokens: 6_500 })
+    expect(rows[1]).toMatchObject({
+      method: 'micro',
+      decisionAnchorSeq: 3,
+      decisionTurn: 2,
+      decisionStep: 1,
+      firstAfterSeq: 5,
+      firstAfterCacheHit: 0.5,
+      intervalWeightedCacheHit: 1_000 / 1_500,
+      promptDropTokens: 500,
+      extraInput: 0,
+      extraOutput: 0,
+      extraCacheRead: 0,
+      requestsAfter: 1,
+      avoidedTokens: 1_000,
+    })
+    expect(rows[2]).toMatchObject({ promptDropTokens: null, extraInput: 0 })
+    expect(extractSessionCacheStats(events)).toEqual({
+      requests: 4,
+      promptTokens: 6_100,
+      inputTokens: 3_100,
+      cacheReadTokens: 3_000,
+      cacheWriteTokens: 0,
+      outputTokens: 40,
+      weightedHitRate: 3_000 / 6_100,
+      meanRequestHitRate: (0 + 0.5 + 1_000 / 1_500 + 1_000 / 1_600) / 4,
+      adjacentReuseRate: (1 + 0.5 + 1_000 / 1_500) / 3,
+      adjacentPairs: 3,
+      accBoundaryRequests: 3,
+      accBoundaryUncachedInput: 2_100,
     })
   })
 

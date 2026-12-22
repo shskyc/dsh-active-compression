@@ -37,13 +37,14 @@ export class AccCompactionRemote extends TypertRemoteService {
   async overview(signal: AbortSignal): Promise<AccOverviewSnapshot> {
     signal.throwIfAborted()
     const { writable, presets } = readPresetCompactionStatuses(this.ctx)
-    const { summary, rows } = await collectAccStats(this.ctx, signal)
+    const { summary, rows, cache } = await collectAccStats(this.ctx, signal)
     return {
       writable,
       presets,
       allPresetsAccReady: presets.length > 0 && presets.every(preset => preset.accReady),
       summary,
       rows,
+      cache,
     }
   }
 

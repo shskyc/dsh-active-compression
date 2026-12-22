@@ -45,6 +45,15 @@ export interface AccRewrite {
 
 /** One durable compression decision. */
 export interface AccCompressData {
+  /** Decision-time correlation written by newer ACC versions; absent on historical records. */
+  decision?: {
+    /** Open turn when the compression was committed, when available. */
+    turn: number | null
+    /** Open step when the compression was committed, when available. */
+    step: number | null
+    /** Last valid usage sample observed by the runtime before this decision, when available. */
+    anchorSeq: number | null
+  } | undefined
   /** The surface node the summary replaces; `null` when the summary was appended. */
   hostSeq: SessionSeq | null
   /** Inclusive surface ranges replaced by empty nodes, one replacement each. */
@@ -98,6 +107,11 @@ const rangeSchema = z.object({
 
 /** Runtime validation of a durable {@link AccCompressData} read back from a log. */
 export const accCompressDataSchema: z.ZodType<AccCompressData> = z.object({
+  decision: z.object({
+    turn: z.number().int().nonnegative().nullable(),
+    step: z.number().int().nonnegative().nullable(),
+    anchorSeq: seqSchema.nullable(),
+  }).strict().optional(),
   hostSeq: seqSchema.nullable(),
   voidedRanges: z.array(rangeSchema),
   stubbedResults: z.array(seqSchema),

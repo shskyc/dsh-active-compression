@@ -56,14 +56,23 @@ export interface AccCompressionStatRow {
   tokensAfter: number
   /** 单次压缩净释放的估算 token（`Math.max(0, tokensBefore - tokensAfter)`）。 */
   savedTokens: number
-  /**
-   * 折叠 token 乘以压缩后同会话请求数：这部分内容若未被折叠，会在每次后续请求里重送。
-   * 压缩后没有请求时为 0。
-   */
+  /** 折叠估算量乘以到下一次 ACC 改写前的请求数；是毛估算，不是增量账单节省。 */
   avoidedTokens: number
-  /** 压缩记录之后同会话内发生的 assistant 请求数（含未成功的样本）。 */
+  /** 压缩记录之后、下一次 ACC 改写之前的 assistant 请求数（含未成功的样本）。 */
   requestsAfter: number
-  /** 压缩后首个成功请求的 prompt 相对压缩请求下降的 token；无法比较时为 `null`。 */
+  /** 同决策请求锚点的 seq；历史记录无显式决策元数据时取记录前最近有效请求。 */
+  decisionAnchorSeq: number | null
+  /** 压缩提交时打开的 turn；旧记录不可得为 `null`。 */
+  decisionTurn: number | null
+  /** 压缩提交时打开的 step；旧记录不可得为 `null`。 */
+  decisionStep: number | null
+  /** 压缩后首个有效请求的 seq；不存在为 `null`。 */
+  firstAfterSeq: number | null
+  /** 压缩后首个有效请求相对同路由前一条有效请求的相邻复用率；不可比为 `null`。 */
+  firstAfterCacheHit: number | null
+  /** 本记录之后到下一次记录之前（含边界首请求）的区间加权缓存率；无样本为 `null`。 */
+  intervalWeightedCacheHit: number | null
+  /** 压缩后首个成功请求的 prompt 相对同决策请求锚点下降的 token；无法比较时为 `null`。 */
   promptDropTokens: number | null
   /** 压缩后到下一次压缩之间，非边界请求的平均前缀缓存命中率（0..1）；无样本时为 `null`。 */
   prefixRetention: number | null
@@ -123,6 +132,34 @@ export interface AccStatsSummary {
   averageRequestsAfter: number
 }
 
+/** 会话日志可见口径的整体缓存统计；不代表上游未计费的内部缓存。 */
+export interface AccCacheStats {
+  /** 有效 usage 样本数。 */
+  requests: number
+  /** 总输入 token（未缓存输入+缓存读+缓存写）。 */
+  promptTokens: number
+  /** 未缓存输入 token。 */
+  inputTokens: number
+  /** 缓存读取 token。 */
+  cacheReadTokens: number
+  /** 缓存写入 token。 */
+  cacheWriteTokens: number
+  /** 输出 token，不进入命中率分母。 */
+  outputTokens: number
+  /** 整体加权命中率 `ΣcacheRead/Σprompt`；无有效样本为 `null`。 */
+  weightedHitRate: number | null
+  /** 各请求 `cacheRead/prompt` 的算术平均；无有效样本为 `null`。 */
+  meanRequestHitRate: number | null
+  /** 同路由相邻请求复用率 `min(1,R_i/P_(i-1))` 的平均，含 ACC 边界；无样本为 `null`。 */
+  adjacentReuseRate: number | null
+  /** 参与相邻复用计算的请求对数。 */
+  adjacentPairs: number
+  /** ACC 记录后的首个有效请求数量（按记录计数）。 */
+  accBoundaryRequests: number
+  /** 这些 ACC 边界首请求的未缓存输入合计。 */
+  accBoundaryUncachedInput: number
+}
+
 /** 设置页一次拉取或切换操作返回的完整快照。 */
 export interface AccOverviewSnapshot {
   /** 当前部署是否挂载了可写的 `configEditor`，用于修改 `cordis.patch.yml`。 */
@@ -135,6 +172,8 @@ export interface AccOverviewSnapshot {
   summary: AccStatsSummary
   /** 按时间倒序排列的压缩记录明细。 */
   rows: readonly AccCompressionStatRow[]
+  /** 会话日志可见的整体缓存统计（不是压缩后稳态值）。 */
+  cache: AccCacheStats
 }
 
 declare module '@deepseek-ai/dsh-typert-protocol' {

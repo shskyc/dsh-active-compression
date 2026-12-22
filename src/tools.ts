@@ -16,11 +16,14 @@ import { currentRoute } from './measure.ts'
 import type { AccFoldState } from './rebuild.ts'
 import { compressContext, runtimeOf, statusText, takeSnapshot, type AccRuntime, type AccSnapshot } from './runtime.ts'
 import { readArchivedTool } from './tombstone.ts'
+import { recallArchivedText } from './archive-read.ts'
+import { freshShadowDiagnostic } from './fresh-shadow.ts'
 
-const STATUS_DESCRIPTION
-  = `Check the ACC context dashboard and fetch the current compression manifest (context management).
+export const STATUS_DESCRIPTION
+  = `Inspect the ACC context dashboard and fetch the current compression manifest.
+Follow the standing acc:context-budget checkpoint, timing, and safety rules; this read-only tool never satisfies or replaces the checkpoint requirement.
 
-Returns the prompt tier (L1/L2/L3), the compression method allowed this round (normal/strong), active-zone and projected token totals, optional breakeven turns, the standing instruction, and the current round's manifest, largest first (blocks cut by the manifest budget are exempt this round and re-listed next round).
+Returns the tier (L1/L2/L3), compression method allowed this round (normal/strong), active-zone and projected token totals, optional breakeven turns, the standing instruction, and this round's manifest largest first. Blocks cut by the manifest budget are exempt this round and re-listed next round.
 
 Each manifest line is bN | tokens | age | intent:
 - bN: block short id; pass it to compress_context in keep.
@@ -28,34 +31,15 @@ Each manifest line is bN | tokens | age | intent:
 - age: number of real user turns since the block; 0t is the current turn. Tool steps and injected hints do not count.
 - intent: truncated one-line preview of the block (tool call intent for tool blocks).
 
-Every call returns the latest snapshot and refreshes the round: the manifest it returns is THE compression scope — compress_context keep ids must come from the most recent context_status return, and a successful compress consumes it. Call any time; a good habit is to check after finishing a stage of work and compress what has settled.
+Every call returns the latest snapshot and refreshes the round: the returned manifest is THIS round's compression scope; keep ids must come from it, and one successful compress consumes it—call again for the next round. Use on normal turns; forced rounds block context_status and supply the manifest directly.`
 
-This tool only inspects context. It does not satisfy the mandatory pre-compression checkpoint: before calling compress_context, you must first create or update this session's checkpoint .acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md under the current working directory and confirm the write succeeded. Resolve DSH_SESSION_ID from the runtime environment; never use a shared unsuffixed filename across sessions.`
+export const COMPRESS_DESCRIPTION
+  = `Compress old conversation blocks into one durable ACC summary.
 
-const COMPRESS_DESCRIPTION
-  = `Compress old conversation blocks into a summary (context management).
+Follow the standing ACC checkpoint, timing, and safety rules; call context_status first if you lack the current unconsumed manifest. \`keep\`: listed candidate bN ids to retain verbatim within the keep target. \`summary\`: concise three-part working-state summary covering every unkept block (established findings, workspace state, remaining actions), referencing the resolved session checkpoint path. Preserve exact paths, values, decisions, errors, and unresolved branches later work depends on; strong compression rewrites the whole zone and must also carry forward still-needed state from old summaries. Normal compression folds unkept listed blocks. Success consumes the manifest—call context_status again before another round. Validation failure changes nothing.`
 
-MANDATORY PRE-COMPRESSION CHECKPOINT — do this before calling this tool:
-1. Resolve the session-specific path .acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md under the session's current working directory. DSH_SESSION_ID is available in the shell environment (PowerShell: $env:DSH_SESSION_ID; POSIX: $DSH_SESSION_ID); create the directory if needed and pass the resolved literal path to your file-writing tools. Multiple sessions can share one workspace, so never use one shared unsuffixed checkpoint filename for normal work. On resume reuse the same session-id file; on fork read the source checkpoint named by the inherited summary and write the fork's own session-id file before compressing.
-2. Create or update this session's Markdown checkpoint using your file-writing tools. Treat it as a compact rolling snapshot of the latest effective state, not an append-only history log: merge new verified progress, remove completed actions, and replace or mark superseded conclusions instead of presenting stale state as current. Aim for roughly 2,000–4,000 tokens as a soft guideline; reference paths to raw logs instead of pasting them, and never include secrets. It must be current at this boundary and contain: the goal and still-active user requirements; established findings, decisions, exact paths, values, errors, and rejected approaches; workspace state, files changed, and validation results; unresolved issues; and concrete remaining actions with the immediate next step.
-3. Read the file-write tool result and confirm that the write succeeded. If writing fails, do not call compress_context; fix the failure or report it. Never claim a checkpoint exists unless the write was confirmed.
-4. Only after that confirmed disk write, call compress_context. The summary must explicitly name the resolved session checkpoint path as the detailed recovery document, remain consistent with it, and still cover every listed block not kept within the summary budget.
-On the first L2 notice, if more than 1–2 final steps remain, write or update this session's checkpoint before starting another substantive step even if you are not compressing that turn. Never wait for L3 or a forced round. The checkpoint is not automatically in the next request: after a successful compression, or when resuming or forking a session whose summary points to it, read the relevant parts before relying on detailed state. If a forced round arrives with no current checkpoint, that is emergency recovery for an earlier omission, never a planned path: submit the most accurate summary, explicitly state that the session checkpoint is missing or stale, then write or update this session's checkpoint immediately after compression before any other work.
-
-Call context_status first: its manifest lists this round's compressible blocks as bN short ids (largest first). Then call with:
-- keep: the bN short ids from that manifest that must stay in the context verbatim (recent/important ones).
-- summary: a working-state summary of every listed block NOT kept, structured in three parts:
-  1. established findings: conclusions, root causes, exact file paths/values/decisions that later work depends on;
-  2. workspace state: files changed so far, tests run and their results, environment facts;
-  3. remaining actions: what is still to be done, starting with your concrete next step.
-  Unresolved issues recorded in the summary must be consistent with the remaining actions — never state an open problem and then propose to finish (summary self-consistency).
-
-One successful compress consumes the manifest — call context_status again for the next round. Compressed blocks leave the context and are represented by a persistent summary; details folded into a summary are gone from the context, so record what later work depends on (paths, values, decisions) in the summary text itself. The protected tail and blocks outside the manifest are never compressed — do not list them in keep. A good habit: check context_status and compress after finishing a stage of work, before the context grows large.`
-
-const ARCHIVE_GET_DESCRIPTION
-  = `Read back a raw tool result archived by ACC's lossless tombstone ledger (context management).
-
-When ACC folds a large tool result, its visible context may contain a marker like [已归档] #123 bash — 关键：… · sha256:… . The original text was compressed into the local ledger before folding and can be retrieved verbatim with this tool using id 123. Only archives belonging to the current session are readable. This is a read-only retrieval: it does not compress, rewrite history or replace the mandatory checkpoint before compress_context.`
+export const ARCHIVE_GET_DESCRIPTION
+  = `Retrieve a raw tool result from ACC's lossless ledger using the id in its archived marker. Read-only; only this session's archives are readable. Optional query/slices are framed. Marker semantics and the mandatory checkpoint rules are in acc:context-budget; this tool does not compress or rewrite history.`
 
 /** 一次工具调用所在的会话事实。 */
 interface ToolScope {
@@ -116,7 +100,9 @@ function belowActivationLine(snapshot: AccSnapshot, tool: 'context_status' | 'co
 function runStatus(exec: ToolRunContext, deps: AccToolDeps): string {
   const { runtime, snapshot } = scopeOf(exec, deps)
   if (snapshot.plan.tier === 'none' && !runtime.forced) throw belowActivationLine(snapshot, 'context_status')
-  return statusText(snapshot, runtime, runtime.forced)
+  const status = statusText(snapshot, runtime, runtime.forced)
+  const shadow = exec.agent === undefined ? null : freshShadowDiagnostic(exec.agent.session)
+  return shadow === null ? status : `${status}\n${shadow}`
 }
 
 /**
@@ -175,6 +161,9 @@ export function createAccTools(deps: AccToolDeps): ToolDefinition[] {
     description: ARCHIVE_GET_DESCRIPTION,
     parameters: {
       id: { type: 'integer', required: true, description: 'Ledger id from the [已归档] #id tombstone.' },
+      query: { type: 'string', description: 'Optional case-insensitive phrase or whitespace-separated terms to search in the archived original.' },
+      startLine: { type: 'integer', description: 'Optional 1-based first source line; with query it restricts the search start, otherwise it starts a numbered slice.' },
+      maxLines: { type: 'integer', description: 'Optional maximum displayed lines (default 200, range 1..1000); for slices also the range length.' },
     },
     output: {
       schema: { type: 'string' },
@@ -187,7 +176,18 @@ export function createAccTools(deps: AccToolDeps): ToolDefinition[] {
       if (archived === null || archived.sessionId !== session.header.id) {
         throw new AccCompactionError(`No archived tool result #${args.id} exists for this session.`, 'ACC_ARCHIVE_NOT_FOUND')
       }
-      return archived.text
+      try {
+        return recallArchivedText({ id: archived.id, tool: archived.tool, text: archived.text }, {
+          ...(args.query === undefined ? {} : { query: args.query }),
+          ...(args.startLine === undefined ? {} : { startLine: args.startLine }),
+          ...(args.maxLines === undefined ? {} : { maxLines: args.maxLines }),
+        })
+      } catch (error: unknown) {
+        if (error instanceof RangeError) {
+          throw new AccCompactionError(`Invalid read_archived_tool arguments: ${error.message}`, 'ACC_INVALID_ARGUMENT', { cause: error })
+        }
+        throw error
+      }
     })()),
   })
   // Keep retrieval available even after archiving is switched off: the ledger

@@ -554,12 +554,12 @@ describe('invariants', () => {
     const assembly = await h.ctx.systemPrompt.assemble({ agent, scope: agent })
     const sectionText = assembly.sections.find(section => section.name === 'acc:context-budget')?.text
     expect(sectionText).toBe(ACC_CONTEXT_BUDGET_PROMPT)
-    expect(sectionText).toContain('MANDATORY CHECKPOINT AND RECOVERY RULE')
-    expect(sectionText).toContain('No confirmed checkpoint write, no compression.')
+    expect(sectionText).toContain('CHECKPOINT AND RECOVERY — durable handoff after folded history disappears')
+    expect(sectionText).toContain('No confirmed write, no compression; required, not optional.')
     expect(sectionText).toContain('.acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md')
-    expect(sectionText).toContain('on the first L2 notice')
+    expect(sectionText).toContain('On the first L2 notice')
     expect(sectionText).toContain('2,000–4,000 tokens')
-    expect(sectionText).toContain('not automatically part of the next request')
+    expect(sectionText).toContain('not automatically in the next request')
 
     const native = await mountAcc([], { config: ACTIVE, compaction: { auto: true } })
     const nativeAgent = await native.agent('budget-native')

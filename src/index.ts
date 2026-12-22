@@ -34,6 +34,7 @@ import {
   type AccRuntime,
 } from './runtime.ts'
 import { createAccTools } from './tools.ts'
+import { observeFreshShadow } from './fresh-shadow.ts'
 
 export const name = 'active-compression'
 export const inject = ['sessions', 'agents', 'tools', 'tokenMeter', 'sessionProjections', 'systemPrompt']
@@ -156,6 +157,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const agent = ctx.agents.get(session.header.id)
     if (agent !== undefined) syncAgentTools(agent)
     if (!ownsSession(session)) return
+    observeFreshShadow(session, event, readResolved().freshShadow)
     if (event.type === 'assistant/message') runtimeOf(session).anchor = anchorOf(event, session)
   })
 
