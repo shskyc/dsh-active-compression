@@ -11,7 +11,6 @@ import type { AccCompactionLocaleKey } from './locales.ts'
 export type AccConfigField =
   | 'overrideOfficialDock'
   | 'losslessToolArchive'
-  | 'microCut'
   | 'thinkingMode'
   | 'l1'
   | 'l1Unit'
@@ -128,14 +127,6 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
         kind: 'boolean',
         labelKey: 'fieldLosslessToolArchiveLabel',
         hintKey: 'fieldLosslessToolArchiveHint',
-        trueLabelKey: 'choiceFeatureOn',
-        falseLabelKey: 'choiceFeatureOff',
-      },
-      {
-        field: 'microCut',
-        kind: 'boolean',
-        labelKey: 'fieldMicroCutLabel',
-        hintKey: 'fieldMicroCutHint',
         trueLabelKey: 'choiceFeatureOn',
         falseLabelKey: 'choiceFeatureOff',
       },

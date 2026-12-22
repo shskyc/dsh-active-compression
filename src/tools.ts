@@ -192,6 +192,6 @@ export function createAccTools(deps: AccToolDeps): ToolDefinition[] {
   })
   // Keep retrieval available even after archiving is switched off: the ledger
   // survives config changes and old tombstones must remain readable. New
-  // archiving itself is gated dynamically in runCompress/runMicroCut.
+  // archiving itself is gated dynamically in runCompress.
   return [status, compress, readArchive]
 }

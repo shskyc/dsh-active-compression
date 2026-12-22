@@ -1,0 +1,98 @@
+# 作者 main 变更与上下文压缩论文研究记录（2026-12-23）
+
+> 适用版本：本地 fork `0.7.1`。
+> 上游：`a1398394385/dsh-active-compression`，本次核对 `origin/main` = `fafe2e04f54436d476afbd736036f11b33bcc852`（v0.6.0 线）。
+> 论文：作者文档 `agent-context-compaction-landscape.md` 末尾列出的 21 篇 arXiv 论文；官方 arXiv API 元数据与 PDF 均成功获取（21/21），PDF/提取文本保存在本地临时研究目录，不随 npm 包分发。
+
+## 1. 作者自共同基线以来做了什么
+
+本地 fork 从 `01a5d56` 分出。上游随后在 `fafe2e0` 前完成的主要变更：
+
+1. **配置热生效**：按需解包 volatile 配置，设置保存即时生效。
+2. **里程碑状态守卫**：`milestoneTier` 保证同档位内已消耗额度不重置、跨档位才清零；作者明确保留“刚进 L2 即首次提醒”的左偏早泄压设计，不采用把首条提醒推迟到内部等分点。
+3. **右侧会话面板**：在 `conversation.session.panel.section` 展示压缩数据，不替换底部上下文环，避免与其它插件冲突。
+4. **成本与定价**：接入 `acc-tokenizer` 的模型族估算与 `model-price-table`，引入底座自动压缩锯齿波反事实基线，区分毛/净节省与金额；修正长会话重复累计高估。
+5. **无损归档的另一种实现**：默认关闭，使用原生 `session.readEvents`，不引入独立 SQLite/zstd 账本；`recall_archived_tool` 支持目录、BM25 多词检索、`seq` 定位、offset/limit 分页；仅非 read 工具写入 `<acc-archives>`，避免 read 结果占满摘要。
+6. **未采纳 PR #1 的三项**：自动小刀、强制写盘检查点、L2 里程碑入口延后。作者认为 micro 违反在线租买原则且破坏前缀架构；检查点与三段式摘要冗余并增加固定 token/往返税。
+
+本 fork 保留自身底部挂件、CTM 兼容账本、查询/切片取回和检查点能力；不强行合并作者另一套 UI/归档实现。0.7.1 吸收的是与证据一致、且不破坏本地功能的修复与默认值。
+
+## 2. 论文获取结果
+
+通过 `https://export.arxiv.org/api/query` 获取 21 篇摘要/版本/日期，并从 `https://arxiv.org/pdf/<id>` 下载全部 PDF（共约32.27 MiB），用 pypdf 提取文本用于核对。以下为文末清单与获取状态：
+
+| # | arXiv | 标题 | 获取 |
+|---:|---|---|---|
+| 1 | 2606.23525 | Self-Compacting Language Model Agents | 摘要+PDF+文本 |
+| 2 | 2601.07190 | Active Context Compression: Autonomous Memory Management in LLM Agents（Focus） | 摘要+PDF+文本 |
+| 3 | 2510.00615 | ACON: Optimizing Context Compression for Long-horizon LLM Agents | 摘要+PDF+文本 |
+| 4 | 2510.24699 | AgentFold: Long-Horizon Web Agents with Proactive Context Management | 摘要+PDF+文本 |
+| 5 | 2512.22087 | Context as a Tool: Context Management for Long-Horizon SWE-Agents | 摘要+PDF+文本 |
+| 6 | 2509.13313 | ReSum: Unlocking Long-Horizon Search Intelligence via Context Summarization | 摘要+PDF+文本 |
+| 7 | 2510.11967 | Scaling Long-Horizon LLM Agent via Context-Folding | 摘要+PDF+文本 |
+| 8 | 2510.06727 | Scaling LLM Multi-turn RL with End-to-end Summarization-based Context Management（SUPO） | 摘要+PDF+文本 |
+| 9 | 2607.05378 | CompactionRL: Reinforcement Learning with Context Compaction for Long-Horizon Agents | 摘要+PDF+文本 |
+| 10 | 2607.23809 | ACM: Agentic Context Management for Long Horizon Tasks | 摘要+PDF+文本 |
+| 11 | 2611.31258 | RECAP: Training Long-horizon LLM Agents with Context Compaction | 摘要+PDF+文本 |
+| 12 | 2506.15841 | MEM1: Learning to Synergize Memory and Reasoning for Efficient Long-Horizon Agents | 摘要+PDF+文本 |
+| 13 | 2503.06692 | InftyThink: Breaking the Length Limits of Long-Context Reasoning in Large Language Models | 摘要+PDF+文本 |
+| 14 | 2605.23296 | Parallel Context Compaction for Long-Horizon LLM Agent Serving | 摘要+PDF+文本 |
+| 15 | 2611.25673 | CompAct-Bench: A Benchmark for Working-Context Compaction in Long-Horizon Agent Tasks | 摘要+PDF+文本 |
+| 16 | 2508.21433 | The Complexity Trap: Simple Observation Masking Is as Efficient as LLM Summarization for Agent Context Management | 摘要+PDF+文本 |
+| 17 | 2612.28038 | Mark Now, Sweep Later: Scheduling Context Edits under Prefix Caching in LLM Agents（LazySweep） | 摘要+PDF+文本 |
+| 18 | 2610.28577 | Cache Engineering for Agents | 摘要+PDF+文本 |
+| 19 | 2611.26980 | Contexture: Runtime Context Eviction for High-Throughput Agent Serving | 摘要+PDF+文本 |
+| 20 | 2607.25066 | Addressable Recall Compaction for Long Context-Window Control in AI Agents（ARC） | 摘要+PDF+文本 |
+| 21 | 2609.26121 | DTOC: Dynamic Tool Output Compression for Adaptive Context Management in AI Agents | 摘要+PDF+文本 |
+
+本地只读材料：`D:\dsh\temp\acc-papers-20261223\arxiv-metadata.json`、`pdf\`、`txt\`、`pdf-download-status.json`。这些是研究缓存，不属于仓库交付物。
+
+## 3. 对实现最有影响的论文证据
+
+### 3.1 LazySweep（2612.28038）：何时清理比清理多少更重要
+
+- 前缀缓存使未变化前缀的 token 价格约为重算的 1/10–1/50；但每次改写旧结果都会使后缀重算，清理本身有价格。
+- 将“标记哪些内容已死”和“何时真正清扫”分开，是带变动价格的在线租买问题。若一次改写净释放 Δ、重算后缀 R、写/读价倍率 κ=w/r，静态回本步数为 `H*=(κ−1)R/Δ`。
+- 论文在 7,215 条会话、7种价格比上比较；LazySweep 始终在事后最优的6.8%以内，固定周期策略最多偏离13.5%；5次预注册 SWE-bench Verified 实测中，eager masking 与其它策略解题数相差不超过2点，但 eager masking 的输入账单高1.6–2.3倍。
+- 结论：不能把缓存价硬编码成0.1并预测未来步数；应使用真实路由价差、累计租金与可观测缓存数据。此结论与作者拒绝自动小刀的论证一致。
+
+### 3.2 The Complexity Trap（2508.21433）：机械遮蔽只适合旧工具观察
+
+- 在 SWE-bench Verified、5种模型配置上，简单遮蔽旧环境观察的成本约为原始一半，解题率与 LLM 摘要持平或略高；混合方法进一步降低成本。
+- 作者据此强调：即便观察遮蔽有效，也不应机械裁剪自然对话/推理链。ACC 的自动小刀切的是一般旧对话，而非纯工具观察，因此证据不支持把它作为默认能力。
+
+### 3.3 可逆原文：ARC（2607.25066）与 DTOC（2609.26121）
+
+- ARC 把工具观察保存在 append-only、ID 可寻址存储中，用显式引用替代旧观察；在 Qwen3-8B/32B 的 NIAH 达99.40% exact answer，但这是“信息只能从历史指针取回”的设定。
+- DTOC 保留完整工具输出、插入紧凑占位符并按需恢复；可逆性消融表明只隐藏不恢复会掉点，但不同模型效果不一。
+- 结论：可逆归档有研究价值，但是否被调用高度依赖任务与模型。编码 Agent 能重读本地文件时，不能假定模型会频繁使用召回；应按实际取回率评估其租金。本 fork 保留显式墓碑与查询/切片能力，但不应把“归档成功”当成“模型会使用”。
+
+### 3.4 自压缩触发与摘要质量：SelfCompact、Focus、ACON、CompAct-Bench
+
+- SelfCompact（2606.23525）：模型自判何时压缩需要“工具 + 轻量 rubric”；只给工具不稳定。适配触发准则比单纯固定间隔更好，但仍保留硬阈值兜底。
+- Focus（2601.07190）：显式子任务收敛与知识沉淀可减少 token，但需要强指令和足够强模型，且实验规模有限。
+- ACON（2510.00615）：用失败轨迹对比迭代压缩指南，再蒸馏到小模型；说明摘要指南应靠失败证据迭代，而不是只堆固定模板。
+- CompAct-Bench（2611.25673）：压缩评估必须看压缩后能否续跑完成任务；前沿模型在激进压缩下仍显著退化，失败既有信息遗漏也有任务状态扭曲（未解决被写成结论）。
+- 结论：token 缩减/缓存率不是唯一指标；继续保留检查点/三段式状态移交作为可选防线，不把摘要 token 降低当作正确率保证。
+
+### 3.5 Serving/RL/SFT 路线
+
+Context-Folding、CompactionRL、RECAP、SUPO、AgentFold、CAT、ReSum、InftyThink、Parallel Compaction、Cache Engineering、Contexture 等主要涉及 RL/SFT、专用推理引擎 KV 操作或 serving 调度。DSH 插件层无法直接控制 KV 槽位或训练权重，本 fork 不据此新增模型调用或训练依赖；只吸收可观测成本、批处理/前缀稳定性与续跑评测思想。
+
+## 4. 0.7.1 实际调整
+
+1. **彻底删除自动小刀**：不再保留可开启的实验开关。删除 `src/micro.ts` 与 `runMicroCut`、请求前自动触发、`microCut` 配置字段/解析/设置 UI、runtime 状态与诊断、投影方法枚举中的 `micro`、统计分支、提示词中的自动小刀条款、挂件 KPI/历史标签/样式与相关测试。版本 `0.7.1` 的源码、构建产物与 npm 包不再包含该能力；已有 profile 的旧 `microCut:false` 只是被 schema 忽略的历史键，不参与任何执行。
+2. **审计归因修复**：吸收独立测试发现的 D-01；`decision` 存在但 `anchorSeq:null` 时不再回退借用旧 `compress_context`，仅完全无 `decision` 的历史记录才回退。新增回归测试。
+3. **保留本 fork 的显式用户选择**：本地 profile 的 `30/50/70`、`milestoneSteps=2` 等分延后提醒、检查点流程、墓碑默认及底部挂件均不因作者偏好被静默覆盖；只对自动小刀采纳作者明确反对意见并将其完整移除，其余差异作为本地 fork 选择记录。
+4. **Fresh 仍仅影子默认关闭**：研究回放显示仅少量搜索候选过预算，证据不足以实际改写 surface；不因论文的乐观结果跳过验证。
+5. **不新增模型调用/依赖**：没有引入 RL/SFT、小型摘要器、并行摘要器或额外 tokenizer；保持本 fork 独立打包。
+6. **版权归属**：`THIRD_PARTY_NOTICES.md` 增加上游作者帅麾/@a1398394385及 CCI/prime-memory 研究归属。
+7. **设置页历史分页**：历史压缩记录每页 10 条，显示当前范围与第 x / y 页；筛选或切换时间范围回到第 1 页，记录减少时夹到有效末页，首/末页按钮禁用。
+8. **挂件排版独立**：展开弹窗使用自身 13px 基准字号，常驻百分比仍绑定 DSH 次级字号变量，避免全局字体放大挤坏面板。
+
+## 5. 仍需验证
+
+- 小刀移除后真实长期费用、强制 strong 频率与任务正确率的影响，需要同任务配对 A/B；本轮只完成静态删除与自动化回归，不声称已经观测到账单或质量收益。
+- 缓存租买在线调度若要在本地实现，需要真实 provider 写/读价倍率、TTL、路由粘性与累计租金账本；当前只采纳“不要默认静态预测”的结论，不伪称已实现 LazySweep。
+- ARC/DTOC 类召回的实际调用率、取回后任务收益及磁盘/隐私成本，需要在真实负载测量。
+- 本 fork 与作者 v0.6.0 的精确 tokenizer、定价、锯齿波基线和原生归档仍为两套实现；没有把未验证的合并称为已完成。

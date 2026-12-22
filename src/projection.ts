@@ -71,7 +71,7 @@ export interface AccCompressData {
   /** Surface nodes holding the manifest blocks the model kept verbatim. */
   keepSeqs: SessionSeq[]
   /** `normal` places a summary; `strong` also resets the frozen prefix and every older summary. */
-  method: 'normal' | 'strong' | 'micro'
+  method: 'normal' | 'strong'
   /** Whether a host-enforced forced round requested the compression. */
   forced: boolean
   /** Whether no node was removed whole and the summary was appended at the tail. */
@@ -122,7 +122,7 @@ export const accCompressDataSchema: z.ZodType<AccCompressData> = z.object({
   }).strict()),
   compressedBlockIds: z.array(z.string().min(1)),
   keepSeqs: z.array(seqSchema),
-    method: z.enum(['normal', 'strong', 'micro']),
+    method: z.enum(['normal', 'strong']),
   forced: z.boolean(),
   degradedAppend: z.boolean(),
   depth: z.number().int().nonnegative(),
@@ -158,7 +158,7 @@ declare module '@deepseek-ai/dsh-llm' {
       /** Summary generation; every new summary increments it. */
       depth: number
       /** Whether the summary was appended, or also reset the frozen prefix and every older summary. */
-  method: 'normal' | 'strong' | 'micro'
+  method: 'normal' | 'strong'
       /** Present when a host-enforced forced round requested the compression. */
       forced?: true
     }

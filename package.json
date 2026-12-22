@@ -1,7 +1,7 @@
 {
   "name": "dsh-active-compression",
   "description": "Model-driven two-zone incremental context compaction with prefix-stable summary nodes",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "icon": "./icon.svg",
   "license": "MIT",
   "repository": {
@@ -56,6 +56,7 @@
     "lib/typert.remote-client.d.ts",
     "lib/typert.remote-client.d.ts.map",
     "THIRD_PARTY_NOTICES.md",
+    "docs/**/*.md",
     "src"
   ],
   "scripts": {

@@ -79,6 +79,8 @@ const RANGE_MS: Record<RangeKey, number> = {
 }
 
 const RANGE_OPTIONS: readonly RangeKey[] = ['all', '24h', '7d', '30d', '90d']
+/** 设置页历史压缩记录每页条数。 */
+const HISTORY_PAGE_SIZE = 10
 
 const RANGE_LABELS: Record<RangeKey, 'rangeAll' | 'range24h' | 'range7d' | 'range30d' | 'range90d'> = {
   all: 'rangeAll',
@@ -247,6 +249,7 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
   const config = useAccConfig(value => value)
   const [selectedModel, setSelectedModel] = useState<string>('')
   const [range, setRange] = useState<RangeKey>('all')
+  const [page, setPage] = useState(1)
 
   useEffect(() => { void load() }, [load])
 
@@ -265,6 +268,14 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
     () => (selectedModel === '' ? rangeRows : rangeRows.filter(row => row.model === selectedModel)),
     [rangeRows, selectedModel],
   )
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / HISTORY_PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const pagedRows = useMemo(
+    () => filteredRows.slice((safePage - 1) * HISTORY_PAGE_SIZE, safePage * HISTORY_PAGE_SIZE),
+    [filteredRows, safePage],
+  )
+  useEffect(() => { setPage(1) }, [range, selectedModel])
+  useEffect(() => { setPage(current => Math.min(current, totalPages)) }, [totalPages])
 
   const busy = state.loading || state.toggling
   const canToggle = snapshot !== null && snapshot.writable && snapshot.presets.length > 0 && !busy
@@ -395,6 +406,7 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                   const next = event.target.value as RangeKey
                   setRange(next)
                   setSelectedModel('')
+                  setPage(1)
                 }}
               >
                 {RANGE_OPTIONS.map(key => (
@@ -440,7 +452,7 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                   className={css.select}
                   aria-label={t('modelFilterLabel')}
                   value={selectedModel}
-                  onChange={(event) => { setSelectedModel(event.target.value) }}
+                  onChange={(event) => { setSelectedModel(event.target.value); setPage(1) }}
                 >
                   <option value="">{t('allModels')}</option>
                   {models.map(model => (
@@ -454,7 +466,7 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
               <p className={css.muted}>{t('emptyStats')}</p>
             ) : (
               <ul className={css.history}>
-                {filteredRows.map(row => (
+                {pagedRows.map(row => (
                   <li key={row.id} className={css.historyItem}>
                     <span className={css.historyLine}>
                       <span className={css.historyTime}>{formatTimestamp(row.timestamp)}</span>
@@ -465,7 +477,7 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                     </span>
                     <span className={css.historyLine}>
                       <Tag tone={row.method === 'strong' ? 'warning' : 'neutral'}>
-                          {t(row.method === 'strong' ? 'methodStrong' : row.method === 'micro' ? 'methodMicro' : 'methodNormal')}
+                          {t(row.method === 'strong' ? 'methodStrong' : 'methodNormal')}
                       </Tag>
                       {row.forced ? <Tag tone="info">{t('tagForced')}</Tag> : null}
                       {row.degradedAppend ? <Tag tone="quiet">{t('tagDegraded')}</Tag> : null}
@@ -492,6 +504,26 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                 ))}
               </ul>
             )}
+            {filteredRows.length > 0 ? (
+              <div className={css.historyPagination}>
+                <span className={css.historyPageRange}>
+                  {t('historyPageRange', {
+                    from: (safePage - 1) * HISTORY_PAGE_SIZE + 1,
+                    to: Math.min(safePage * HISTORY_PAGE_SIZE, filteredRows.length),
+                    total: filteredRows.length,
+                  })}
+                </span>
+                <div className={css.pager}>
+                  <Button size="sm" variant="outline" disabled={safePage <= 1} onClick={() => { setPage(current => Math.max(1, Math.min(current, totalPages) - 1)) }}>
+                    {t('historyPrev')}
+                  </Button>
+                  <span className={css.historyPageInfo}>{t('historyPageInfo', { page: safePage, pages: totalPages })}</span>
+                  <Button size="sm" variant="outline" disabled={safePage >= totalPages} onClick={() => { setPage(current => Math.min(totalPages, Math.min(current, totalPages) + 1)) }}>
+                    {t('historyNext')}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </div>
         </>
       )}

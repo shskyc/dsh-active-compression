@@ -136,10 +136,6 @@ describe('runtimeOf', () => {
       hintCount: 0,
       compressedThisStep: false,
       reported: false,
-      microLastConversationTokens: null,
-      microLastAt: null,
-      microDiagnostic: null,
-      microStep: null,
     })
   })
 })

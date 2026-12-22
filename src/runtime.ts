@@ -27,7 +27,6 @@ import {
 import type { AccFoldState } from './rebuild.ts'
 import { blockId, planWrites } from './surface-writes.ts'
 import { archiveToolText, openTombstoneStore } from './tombstone.ts'
-import { buildMicroCard, chooseMicroCandidate, evaluateMicroEconomics, microAboveTokens, MICRO_DEFAULTS } from './micro.ts'
 
 /** 连续多少个强制 step 失败后放弃强制、交给原生兜底。 */
 export const ACC_MAX_FORCED_FAILURES = 3
@@ -110,14 +109,6 @@ export interface AccRuntime {
   compressedThisStep: boolean
   /** 写坏是否已报过错，避免每次请求重复报错。 */
   reported: boolean
-  /** 上次小刀切完后的对话 token 估值；null 表示尚未切过或已被模型压缩重置。 */
-  microLastConversationTokens: number | null
-  /** 上次小刀时间戳（毫秒）；仅用于诊断。 */
-  microLastAt: number | null
-  /** 最近一次自动小刀判定/触发的可观测原因；仅内存诊断，不落盘。 */
-  microDiagnostic: string | null
-  /** 最近一次尝试自动小刀的 `turn:step`；同一 step 的请求重试不再重复判定。 */
-  microStep: string | null
 }
 
 /** 一次判定用的完整快照。 */
@@ -160,10 +151,6 @@ export function runtimeOf(session: Session): AccRuntime {
       hintCount: 0,
       compressedThisStep: false,
       reported: false,
-      microLastConversationTokens: null,
-      microLastAt: null,
-      microDiagnostic: null,
-      microStep: null,
     }
     runtimes.set(session, runtime)
   }
@@ -209,108 +196,6 @@ export function takeSnapshot(
 }
 
 /**
- * 自动小刀：在模型请求前，若达到小刀启用区且通过刀长、净收益、缓存回本与增长门槛，
- * 把一段靠后的旧对话替换为本地确定性提取卡。它不调用模型，也不代替 normal/strong。
- *
- * 必须在 step 已打开时调用（`agent/request`）：空置占位节点是 `developer/message`，
- * 格式校验要求它匹配一个打开的 turn 与 step；`agent/pre-step` 发生在 `step/start` 之前，
- * 那时写出的空置节点会让会话日志在校验时被判损坏。
- * @returns 实际切掉时返回块数与净收益；未触发或被成本守卫拦下时返回 null。
- */
-export function runMicroCut(
-  session: Session,
-  fold: AccFoldState,
-  snapshot: AccSnapshot,
-  runtime: AccRuntime,
-  options: { archive?: boolean; placement: { turn: number; step: number } },
-): { compressedBlocks: number; compressedTokens: number; cardTokens: number; netGain: number; payback: number | null } | null {
-  const above = microAboveTokens(snapshot.params.l1)
-  if (snapshot.total <= above) {
-    runtime.microDiagnostic = `below-threshold(total=${snapshot.total}, above=${above})`
-    return null
-  }
-  if (runtime.forced || runtime.ultimatumShown || runtime.fallback) {
-    runtime.microDiagnostic = `blocked(tier=${runtime.forced ? 'forced' : runtime.ultimatumShown ? 'ultimatum' : 'fallback'})`
-    return null
-  }
-  const view = snapshot.view
-  const conversationTokens = view.entries.reduce((sum, entry) => sum + entry.tokens, 0)
-  const candidate = chooseMicroCandidate(view, view.protectedIndices, conversationTokens)
-  if (candidate === null) {
-    const protectedTokens = [...view.protectedIndices].reduce((sum, index) => sum + (view.entries[index]?.tokens ?? 0), 0)
-    const eligibleEntries = view.entries.filter((entry, index) => index > view.zoneEdge && !view.protectedIndices.has(index) && !entry.node.stub && entry.blocks.length > 0).length
-    runtime.microDiagnostic = `no-candidate(conversation=${conversationTokens}, protectedTokens=${protectedTokens}, lastSummaryIndex=${view.zoneEdge}, eligibleEntries=${eligibleEntries}, chunk=${MICRO_DEFAULTS.chunkMinTokens}..${MICRO_DEFAULTS.chunkMaxTokens})`
-    return null
-  }
-  const body = buildMicroCard(candidate.entries)
-  const cardTokens = pricing.text(body)
-  const verdict = evaluateMicroEconomics({
-    conversationTokens,
-    spanTokens: candidate.spanTokens,
-    cardTokens,
-    prefixTokens: candidate.prefixTokens,
-    lastMicroConversationTokens: runtime.microLastConversationTokens,
-  })
-  if (!verdict.allow) {
-    // 增长不足时保留上次基准；成本不划算则在本次上下文规模上记下已评估，避免每步重复尝试同一刀。
-    const growth = runtime.microLastConversationTokens === null ? 'first' : `${Math.max(0, conversationTokens - runtime.microLastConversationTokens)}/${MICRO_DEFAULTS.minGrowthTokens}`
-    if (verdict.reason !== 'growth') runtime.microLastConversationTokens = conversationTokens
-    runtime.microDiagnostic = `rejected:${verdict.reason}(total=${snapshot.total}, conversation=${conversationTokens}, span=${candidate.spanTokens}, card=${cardTokens}, prefix=${candidate.prefixTokens}, netGain=${verdict.netGain}, rewrite=${verdict.rewriteTokens}, payback=${verdict.payback === null ? '-' : verdict.payback.toFixed(2)}/${MICRO_DEFAULTS.paybackSteps}, growth=${growth})`
-    return null
-  }
-  const compressedSet = new Set(candidate.blocks.map(block => blockId(block.ref.seq, block.ref.part)))
-  let toolStubTexts: ReadonlyMap<number, string> | undefined
-  let archiveBatch: ReturnType<typeof archiveTargetTools> | undefined
-  if (options.archive === true) {
-    try {
-      archiveBatch = archiveTargetTools(session, view, compressedSet, false)
-      toolStubTexts = archiveBatch.stubs
-    } catch (error: unknown) {
-      throw new AccCompactionError(
-        `acc: could not archive raw tool results before micro cut; nothing was folded: ${error instanceof Error ? error.message : String(error)}`,
-        'ACC_ARCHIVE_FAILED',
-        { cause: error },
-      )
-    }
-  }
-  const plan = planWrites(
-    view,
-    fold,
-    candidate.blocks,
-    compressedSet,
-    'micro',
-    false,
-    body,
-    options.placement,
-    snapshot.total,
-    pricing,
-    toolStubTexts,
-  )
-  if (archiveBatch !== undefined && archiveBatch.count > 0) {
-    plan.data.archivedToolCount = archiveBatch.count
-    plan.data.archivedRawBytes = archiveBatch.rawBytes
-    plan.data.archivedTombBytes = archiveBatch.tombBytes
-  }
-  const record: AccCompressData = {
-    ...plan.data,
-    decision: { turn: fold.turn, step: fold.step, anchorSeq: runtime.anchor?.seq ?? null },
-    hints: runtime.hintCount,
-  }
-  appendPluginRecord(session, ACC_COMPRESS_RECORD_TYPE, record)
-  session.append(plan.inputs)
-  runtime.microLastConversationTokens = Math.max(0, conversationTokens - candidate.spanTokens + plan.data.summaryTokens)
-  runtime.microLastAt = Date.now()
-  runtime.microDiagnostic = `triggered(blocks=${plan.compressed.length}, span=${candidate.spanTokens}, card=${plan.data.summaryTokens}, netGain=${verdict.netGain}, rewrite=${verdict.rewriteTokens}, payback=${verdict.payback === null ? '-' : verdict.payback.toFixed(2)})`
-  return {
-    compressedBlocks: plan.compressed.length,
-    compressedTokens: plan.compressedTokens,
-    cardTokens: plan.data.summaryTokens,
-    netGain: verdict.netGain,
-    payback: verdict.payback,
-  }
-}
-
-/**
  * 把快照里纳入清单的候选块固定为当轮清单。
  * @param snapshot - 本轮快照。
  * @returns 新的清单状态。
@@ -350,7 +235,7 @@ export function statusText(snapshot: AccSnapshot, runtime: AccRuntime, forced: b
   runtime.manifest = freshManifest(snapshot)
   const text = renderStatus(statusFields(snapshot), snapshot.params, forced)
   runtime.lastStatusTokens = pricing.text(text)
-  return runtime.microDiagnostic === null ? text : `${text}\n\nMicro-cut diagnostic: ${runtime.microDiagnostic}`
+  return text
 }
 
 /** 短号 `bN` 的数值。 */
@@ -507,7 +392,6 @@ export function compressContext(
     runtime.overflowed = false
     runtime.forced = false
     runtime.ultimatumShown = false
-    runtime.microLastConversationTokens = null
   }
   return JSON.stringify({
     ok: true,

@@ -525,7 +525,7 @@ describe('active-compression client settings & stats section', () => {
     renderSection(ctx, injected)
 
     await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
-    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(20)
+    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(19)
     const fields = Array.from(document.querySelectorAll('[data-acc-field]'))
     expect(fields[0]?.getAttribute('data-acc-field')).toBe('overrideOfficialDock')
     expect(fields[1]?.getAttribute('data-acc-field')).toBe('thinkingMode')
@@ -633,5 +633,65 @@ describe('active-compression client settings & stats section', () => {
 
     expect(screen.getByText('The settings service is not available in this deployment.')).toBeTruthy()
     await waitFor(() => { expect(screen.getByText('Standard')).toBeTruthy() })
+  })
+
+  it('paginates compression history, disables edge buttons, resets on filtering, and clamps a stale page', async () => {
+    const now = Date.now()
+    const template = makeSnapshot().rows[0]!
+    const rows = Array.from({ length: 23 }, (_, index) => ({
+      ...template,
+      id: `page:${index + 1}`,
+      seq: index + 1,
+      sessionTitle: `History ${String(index + 1).padStart(2, '0')}`,
+      timestamp: now - index * 1000,
+      model: index % 2 === 0 ? 'deepseek-chat' : 'deepseek-reasoner',
+    }))
+    let current = makeSnapshot({ rows })
+    const overview = vi.fn(async () => ({ ok: true as const, value: current }))
+    const toggle = vi.fn(async () => ({ ok: true as const, value: current }))
+    const { ctx, injected } = await setupClient(overview, toggle)
+    renderSection(ctx, injected)
+
+    await waitFor(() => { expect(screen.getByText('History 01')).toBeTruthy() })
+    expect(screen.getByText('Showing 1–10 of 23')).toBeTruthy()
+    expect(screen.getByText('Page 1 / 3')).toBeTruthy()
+    expect(screen.queryByText('History 11')).toBeNull()
+    const previous = () => screen.getByRole('button', { name: 'Previous' }) as HTMLButtonElement
+    const next = () => screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement
+    expect(previous().disabled).toBe(true)
+    expect(next().disabled).toBe(false)
+
+    fireEvent.click(next())
+    await waitFor(() => { expect(screen.getByText('History 11')).toBeTruthy() })
+    expect(screen.queryByText('History 01')).toBeNull()
+    expect(screen.getByText('Showing 11–20 of 23')).toBeTruthy()
+    expect(screen.getByText('Page 2 / 3')).toBeTruthy()
+    expect(previous().disabled).toBe(false)
+
+    fireEvent.click(next())
+    await waitFor(() => { expect(screen.getByText('History 21')).toBeTruthy() })
+    expect(screen.getByText('Showing 21–23 of 23')).toBeTruthy()
+    expect(screen.getByText('Page 3 / 3')).toBeTruthy()
+    expect(next().disabled).toBe(true)
+
+    // 从第3页切到只有11条的模型筛选，应立即回到第1页，而不是显示空页或停在越界页码。
+    fireEvent.change(screen.getByLabelText('Filter by model'), { target: { value: 'deepseek-reasoner' } })
+    await waitFor(() => { expect(screen.getByText('Page 1 / 2')).toBeTruthy() })
+    expect(screen.getByText('Showing 1–10 of 11')).toBeTruthy()
+    expect(screen.getByText('History 02')).toBeTruthy()
+    expect(screen.queryByText('History 21')).toBeNull()
+
+    fireEvent.click(next())
+    await waitFor(() => { expect(screen.getByText('History 22')).toBeTruthy() })
+    expect(screen.getByText('Showing 11–11 of 11')).toBeTruthy()
+
+    // 数据刷新导致总页数缩小时，当前页必须被夹到最后一页。
+    current = makeSnapshot({ rows: rows.slice(0, 3).map(row => ({ ...row, model: 'deepseek-reasoner' })) })
+    await injected.load()
+    await waitFor(() => { expect(screen.getByText('Page 1 / 1')).toBeTruthy() })
+    expect(screen.getByText('History 02')).toBeTruthy()
+    expect(screen.getByText('Showing 1–3 of 3')).toBeTruthy()
+    expect(previous().disabled).toBe(true)
+    expect(next().disabled).toBe(true)
   })
 })

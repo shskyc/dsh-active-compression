@@ -39,7 +39,7 @@ export interface AccCompressionStatRow {
   /** 事件序号。 */
   seq: number
   /** 压缩模式：`normal` 或重置冻结前缀的 `strong`。 */
-  method: 'normal' | 'strong' | 'micro'
+  method: 'normal' | 'strong'
   /** 是否由宿主强制压缩轮触发。 */
   forced: boolean
   /** 是否因无法整节点移除而降级追加在尾部。 */

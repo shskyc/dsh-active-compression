@@ -85,12 +85,10 @@ describe('compress_context description', () => {
       'Normal compression must fold at least one listed block',
       'strong compression may instead rewrite an existing zone',
       'If no safe feasible submission exists, follow the tier continuation rule',
-      'Lossless archive and automatic micro cuts:',
+      'Lossless archive:',
       '[已归档] #123 tool',
       'use read_archived_tool with that id',
       'record important tombstone ids in the checkpoint/summary',
-      'deterministic extract card without a model call',
-      'never replace the confirmed-checkpoint requirement for normal, strong, or forced compression.',
     ]) {
       expect(ACC_CONTEXT_BUDGET_PROMPT).toContain(required)
     }

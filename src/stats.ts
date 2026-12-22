@@ -328,15 +328,18 @@ export function extractSessionAccRows(
     const intervalUsage = usage.filter(sample => sample.seq > record.seq && sample.seq < nextSeq)
     const requestsAfter = intervalUsage.length
 
-    // 新记录用提交时记录的同一决策锚点；历史记录没有该字段时才回退到记录前最近有效 usage。
+    // 新记录用提交时记录的同一决策锚点；仅完全没有 decision 的历史记录才回退。
+    // 新记录显式 anchorSeq:null 表示同决策锚点不可得，不能借用上一条记录的旧调用。
+    const hasDecision = record.data.decision !== undefined
     const explicitAnchorSeq = record.data.decision?.anchorSeq ?? null
-    const decisionAnchor = explicitAnchorSeq !== null
-      ? usage.find(sample => sample.seq === explicitAnchorSeq && sample.valid && sample.seq < record.seq)
-      : previousValidBefore(usage, record.seq)
+    const decisionAnchor = !hasDecision
+      ? previousValidBefore(usage, record.seq)
+      : explicitAnchorSeq === null
+        ? undefined
+        : usage.find(sample => sample.seq === explicitAnchorSeq && sample.valid && sample.seq < record.seq)
     const previousRecordSeq = index === 0 ? -1 : records[index - 1]!.seq
-    // 只有手动压缩工具调用才是 compressAnchor；自动 micro 不借用历史里的旧调用。
-    const compressAnchor = record.data.method !== 'micro'
-      && decisionAnchor?.calls.some(call => call.name === COMPRESS_TOOL) === true
+    // 只有同决策的 compress_context 调用才是 compressAnchor，不能借用历史旧调用。
+    const compressAnchor = decisionAnchor?.calls.some(call => call.name === COMPRESS_TOOL) === true
       ? decisionAnchor
       : undefined
     let statusAnchor: UsageSample | undefined
@@ -374,7 +377,7 @@ export function extractSessionAccRows(
     let promptDropTokens: number | null = null
     if (
       decisionAnchor !== undefined
-      && (record.data.method === 'micro' || compressAnchor !== undefined)
+      && compressAnchor !== undefined
       && firstValidAfter !== undefined
       && sameRoute(decisionAnchor, firstValidAfter)
     ) {

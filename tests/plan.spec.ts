@@ -29,23 +29,19 @@ describe('computeTier', () => {
 describe('live volatile configuration', () => {
   it('re-resolves reference wrappers on every read so toggles take effect without restart', () => {
     let lossless = true
-    let micro = true
     let l1 = 25
     const config = {
       losslessToolArchive: { get: () => lossless },
-      microCut: { get: () => micro },
       l1: { get: () => l1 },
       l1Unit: { get: () => 'percent' },
     } as unknown as Config
     const read = liveConfigReader(config)
-    expect(read()).toMatchObject({ losslessToolArchive: true, microCut: true, lines: { l1: 25 } })
+    expect(read()).toMatchObject({ losslessToolArchive: true, lines: { l1: 25 } })
     lossless = false
-    micro = false
     l1 = 40
-    expect(read()).toMatchObject({ losslessToolArchive: false, microCut: false, lines: { l1: 40 } })
+    expect(read()).toMatchObject({ losslessToolArchive: false, lines: { l1: 40 } })
     lossless = true
-    micro = true
-    expect(read()).toMatchObject({ losslessToolArchive: true, microCut: true, lines: { l1: 40 } })
+    expect(read()).toMatchObject({ losslessToolArchive: true, lines: { l1: 40 } })
   })
 })
 
@@ -149,7 +145,7 @@ function plainValues(config: Record<string, unknown>): Record<string, unknown> {
 describe('configuration', () => {
   it('marks every field volatile so the settings form can project it', () => {
     const dict = (Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict
-    expect(Object.keys(dict)).toHaveLength(30)
+    expect(Object.keys(dict)).toHaveLength(29)
     expect(Object.entries(dict).filter(([, node]) => node.meta?.volatile !== true)).toEqual([])
   })
 
@@ -157,7 +153,6 @@ describe('configuration', () => {
     expect(plainValues(Config({}))).toEqual({
       overrideOfficialDock: true,
       losslessToolArchive: true,
-      microCut: true,
       freshShadow: false,
       thinkingMode: 'independent',
       l1: undefined,

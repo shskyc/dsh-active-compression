@@ -316,14 +316,14 @@ describe('acc stats collection', () => {
     })
   })
 
-  it('keeps micro attribution adjacent, stops avoidedTokens at the next rewrite, and reports overall cache separately', () => {
+  it('keeps attribution adjacent, stops avoidedTokens at the next rewrite, and reports overall cache separately', () => {
     const header = headerOf('audit')
     const events: SessionEvent[] = [
       assistantEvent(1, { input: 1_000, output: 10, tools: [{ id: 'compress-old', name: 'compress_context' }] }),
       compressEvent(2, 2_000, { tokensBefore: 10_000, tokensAfter: 3_500 }),
       assistantEvent(3, { input: 1_000, output: 10, cacheRead: 1_000 }),
       compressEvent(4, 4_000, {
-        method: 'micro', tokensBefore: 2_000, tokensAfter: 1_000, summaryTokens: 100,
+        tokensBefore: 2_000, tokensAfter: 1_000, summaryTokens: 100,
         decision: { turn: 2, step: 1, anchorSeq: SessionSeq(3) },
       }),
       assistantEvent(5, { input: 500, output: 10, cacheRead: 1_000 }),
@@ -333,14 +333,14 @@ describe('acc stats collection', () => {
     const rows = extractSessionAccRows(header, events)
     expect(rows[0]).toMatchObject({ requestsAfter: 1, avoidedTokens: 6_500 })
     expect(rows[1]).toMatchObject({
-      method: 'micro',
+      method: 'normal',
       decisionAnchorSeq: 3,
       decisionTurn: 2,
       decisionStep: 1,
       firstAfterSeq: 5,
       firstAfterCacheHit: 0.5,
       intervalWeightedCacheHit: 1_000 / 1_500,
-      promptDropTokens: 500,
+      promptDropTokens: null,
       extraInput: 0,
       extraOutput: 0,
       extraCacheRead: 0,
@@ -361,6 +361,38 @@ describe('acc stats collection', () => {
       adjacentPairs: 3,
       accBoundaryRequests: 3,
       accBoundaryUncachedInput: 2_100,
+    })
+  })
+
+  it('treats an explicit decision.anchorSeq:null as unavailable instead of borrowing an older compress call', () => {
+    const header = headerOf('explicit-null-anchor')
+    const events: SessionEvent[] = [
+      assistantEvent(1, {
+        input: 3_000, output: 10,
+        tools: [{ id: 'old-compress', name: 'compress_context' }],
+      }),
+      compressEvent(2, 2_000, { tokensBefore: 10_000, tokensAfter: 3_500 }),
+      compressEvent(3, 3_000, {
+        tokensBefore: 5_000, tokensAfter: 2_000, summaryTokens: 100,
+        decision: { turn: 2, step: 1, anchorSeq: null },
+      }),
+      assistantEvent(4, { input: 1_000, output: 10, cacheRead: 500 }),
+    ]
+    const rows = extractSessionAccRows(header, events)
+    expect(rows[1]).toMatchObject({
+      seq: 3,
+      decisionAnchorSeq: null,
+      decisionTurn: 2,
+      decisionStep: 1,
+      firstAfterSeq: 4,
+      firstAfterCacheHit: 500 / 3_000,
+      intervalWeightedCacheHit: 500 / 1_500,
+      promptDropTokens: null,
+      extraInput: 0,
+      extraOutput: 0,
+      extraCacheRead: 0,
+      extraCacheWrite: 0,
+      requestsAfter: 1,
     })
   })
 

@@ -20,8 +20,6 @@ export interface Config {
   overrideOfficialDock?: boolean
   /** Archive raw tool results to the local ledger before ACC folds them (lossless tombstone). */
   losslessToolArchive?: boolean
-  /** Automatic cost-guarded micro cuts of old dialogue chunks (the small-knife layer). */
-  microCut?: boolean
   /** 只读的 Fresh 工具结果影子评估；默认关闭，绝不改写表面。 */
   freshShadow?: boolean
   /**
@@ -94,7 +92,6 @@ const UNIT = z.union([z.const('fixed'), z.const('percent')])
 export const Config = z.object({
   overrideOfficialDock: z.boolean().default(true).volatile(),
   losslessToolArchive: z.boolean().default(true).volatile(),
-  microCut: z.boolean().default(true).volatile(),
   freshShadow: z.boolean().default(false).volatile(),
   thinkingMode: z.union([z.const('independent'), z.const('with-tools')]).default('independent').volatile(),
   // 设置页的数字字段一律不设 schema 默认值：空值才能显示默认值提示，内置值由 resolveConfig 填充。
@@ -130,7 +127,6 @@ export interface ResolvedConfig {
   /** 是否用 ACC 压缩数据挂件覆盖 DSH 官方上下文挂件。 */
   readonly overrideOfficialDock: boolean
   readonly losslessToolArchive: boolean
-  readonly microCut: boolean
   readonly freshShadow: boolean
   readonly thinkingMode: 'independent' | 'with-tools'
   readonly lines: Readonly<Pick<AccParams, 'l1' | 'l2' | 'l3'>>
@@ -201,7 +197,6 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
   return Object.freeze({
     overrideOfficialDock: config.overrideOfficialDock ?? true,
     losslessToolArchive: config.losslessToolArchive ?? true,
-    microCut: config.microCut ?? true,
     freshShadow: config.freshShadow ?? false,
     thinkingMode: config.thinkingMode ?? 'independent',
     lines: Object.freeze(lines),

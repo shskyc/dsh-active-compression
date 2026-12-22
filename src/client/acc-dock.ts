@@ -53,7 +53,7 @@ const CSS = [
   ".ctx-force-badge:hover .ctx-force-tip,.ctx-force-badge:focus-visible .ctx-force-tip{display:block}",
   ".ctx-hero-side b{display:block;color:var(--dsw-alias-label-primary,#f0f3fa);font-family:inherit;font-size:inherit;line-height:inherit;font-weight:600}",
   ".ctx-hero-side > span{display:block;color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;font-size:inherit;font-weight:400;line-height:inherit}",
-  ".ctx-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px}",
+  ".ctx-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:12px}",
   ".ctx-kpi{min-width:0;padding:7px 7px 6px;border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 4.5%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 5%,transparent)}",
   ".ctx-kpi-v{display:block;color:var(--dsw-alias-label-primary,#f0f3fa);font-family:inherit;font-size:inherit;line-height:inherit;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
   ".ctx-kpi-l{display:block;color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;font-size:inherit;line-height:inherit;margin-top:1px;white-space:normal;overflow-wrap:anywhere}",
@@ -66,15 +66,12 @@ const CSS = [
   ".ctx-entry{position:relative;padding:8px 9px 8px 11px;border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 3.5%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 5%,transparent)}",
   ".ctx-entry::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:2px;border-radius:2px;background:#5aaee8}",
   ".ctx-entry[data-method=strong]::before{background:#5aaee8}",
-  ".ctx-entry[data-method=micro]::before{background:var(--ctx-positive,#4B9D6E)}",
   ".ctx-entry-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px}",
   ".ctx-tags{display:flex;align-items:center;gap:4px;flex-wrap:wrap}",
   ".ctx-tag{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:5px;font-family:inherit;font-size:inherit;line-height:inherit;font-weight:500;white-space:nowrap}",
   ".ctx-tag-normal{color:#79c3f5;background:rgba(90,174,232,.13)}",
   ".ctx-tag-strong{color:var(--dsw-alias-label-primary,#f0f3fa);background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 7%,transparent)}",
   ".ctx-tag-forced{color:#f68d96;background:rgba(240,113,120,.13)}",
-  ".ctx-tag-micro{color:#4B9D6E;background:rgba(75,157,110,.11)}",
-  "body[data-ds-dark-theme] .ctx-tag-micro{color:#7ED2A9}",
   ".ctx-tag-degraded{color:#c1a5ef;background:rgba(155,123,232,.13)}",
   ".ctx-tag-tomb{color:var(--dsw-alias-label-secondary,#b7bfd0);background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 7%,transparent)}",
   ".ctx-tomb{display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:10px;border-radius:10px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 9%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 6%,transparent),color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 2%,transparent))}",
@@ -155,7 +152,6 @@ const zh = {
   "ctx.kpiNormal": "普通",
   "ctx.kpiStrong": "强力",
   "ctx.kpiForced": "强制",
-  "ctx.kpiMicro": "小刀",
   "ctx.kpiSummary": "平均摘要",
   "ctx.historyTitle": "压缩记录",
   "ctx.historyMeta": "{count} 次 · 折叠 {blocks} 块",
@@ -169,7 +165,6 @@ const zh = {
   "ctx.retry": "重试",
   "ctx.methodNormal": "普通",
   "ctx.methodStrong": "强力",
-  "ctx.methodMicro": "小刀",
   "ctx.tagForced": "强制",
   "ctx.tagDegraded": "降级",
   "ctx.metaFolded": "折叠 {n} 块",
@@ -238,7 +233,6 @@ const en = {
   "ctx.kpiNormal": "Normal",
   "ctx.kpiStrong": "Strong",
   "ctx.kpiForced": "Forced",
-  "ctx.kpiMicro": "Micro",
   "ctx.kpiSummary": "Avg summary",
   "ctx.historyTitle": "Compression history",
   "ctx.historyMeta": "{count} runs · {blocks} blocks",
@@ -252,7 +246,6 @@ const en = {
   "ctx.retry": "Retry",
   "ctx.methodNormal": "Normal",
   "ctx.methodStrong": "Strong",
-  "ctx.methodMicro": "Micro",
   "ctx.tagForced": "Forced",
   "ctx.tagDegraded": "Degraded",
   "ctx.metaFolded": "{n} folded",
@@ -371,11 +364,11 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
 
     function summarizeRows(rows) {
       const list = Array.isArray(rows) ? rows : [];
-      let normal = 0, strong = 0, forced = 0, micro = 0, degraded = 0;
+      let normal = 0, strong = 0, forced = 0, degraded = 0;
       let savedTokens = 0, foldedBlocks = 0, summaryTokens = 0, avoidedTokens = 0, pageFaults = 0;
       let archivedTools = 0, archivedRawBytes = 0, archivedTombBytes = 0;
       for (const row of list) {
-        if (row?.method === "strong") strong += 1; else if (row?.method === "micro") micro += 1; else normal += 1;
+        if (row?.method === "strong") strong += 1; else normal += 1;
         if (row?.forced === true) forced += 1;
         if (row?.degradedAppend === true) degraded += 1;
         savedTokens += Math.max(0, num(row?.savedTokens));
@@ -388,7 +381,7 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
         pageFaults += Math.max(0, num(row?.pageFaults));
       }
       return {
-        count: list.length, normal, strong, forced, micro, degraded, savedTokens, foldedBlocks, avoidedTokens, pageFaults, archivedTools, archivedRawBytes, archivedTombBytes,
+        count: list.length, normal, strong, forced, degraded, savedTokens, foldedBlocks, avoidedTokens, pageFaults, archivedTools, archivedRawBytes, archivedTombBytes,
         averageSummaryTokens: list.length === 0 ? 0 : Math.round(summaryTokens / list.length),
       };
     }
@@ -510,7 +503,6 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
 
     function HistoryEntry({ row, t }) {
       const strong = row.method === "strong";
-      const micro = row.method === "micro";
       const saved = Math.max(0, num(row.savedTokens));
       const pct = reductionPercent(row);
       const cache = fmtPercent(row.prefixRetention, 1);
@@ -519,10 +511,10 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
       const after = measured ? Math.max(0, num(row.tokensBefore) - Math.max(0, Number(drop))) : num(row.tokensAfter);
       const folded = Math.round(num(row.compressedCount));
       const kept = Math.round(num(row.keptCount));
-      return h("div", { className: "ctx-entry", "data-method": micro ? "micro" : strong ? "strong" : "normal" },
+      return h("div", { className: "ctx-entry", "data-method": strong ? "strong" : "normal" },
         h("div", { className: "ctx-entry-top" },
           h("div", { className: "ctx-tags" },
-            h("span", { className: "ctx-tag " + (strong ? "ctx-tag-strong" : micro ? "ctx-tag-micro" : "ctx-tag-normal") }, tr(t, strong ? "ctx.methodStrong" : micro ? "ctx.methodMicro" : "ctx.methodNormal")),
+            h("span", { className: "ctx-tag " + (strong ? "ctx-tag-strong" : "ctx-tag-normal") }, tr(t, strong ? "ctx.methodStrong" : "ctx.methodNormal")),
             row.forced === true && h("span", { className: "ctx-tag ctx-tag-forced" }, tr(t, "ctx.tagForced")),
             num(row.archivedToolCount) > 0 && h("span", { className: "ctx-tag ctx-tag-tomb" }, tr(t, "ctx.tagTomb", { count: Math.round(num(row.archivedToolCount)) })),
             row.degradedAppend === true && h("span", { className: "ctx-tag ctx-tag-degraded" }, tr(t, "ctx.tagDegraded")),
@@ -760,7 +752,6 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
             ),
           ),
           h("div", { className: "ctx-kpis" },
-            h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" }, String(summary.micro)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiMicro"))),
             h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" }, String(summary.normal)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiNormal"))),
             h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v is-strong" }, String(summary.strong)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiStrong"))),
             h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" }, fmtTokens(summary.averageSummaryTokens), h("small", { className: "ctx-unit" }, " ", tr(t, "ctx.unitToken"))), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiSummary"))),

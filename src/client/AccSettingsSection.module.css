@@ -470,6 +470,33 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.historyPagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.historyPageInfo {
+  min-width: 68px;
+  text-align: center;
+  white-space: nowrap;
+}
+
 @media (max-width: 560px) {
   .row {
     flex-direction: column;

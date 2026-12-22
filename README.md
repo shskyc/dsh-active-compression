@@ -107,20 +107,20 @@ https://github.com/a1398394385/dsh-active-compression
 
 Web 端内置一个可选的“压缩数据”挂件，位于输入框右侧：
 
-- 展示当前会话的上下文占比、实测优先的累计释放、压缩总次数，以及小刀 / 普通 / 强力与平均摘要指标（强制不单列；存在强制记录时在总次数旁显示感叹号，悬停显示强制次数）。
+- 展示当前会话的上下文占比、实测优先的累计释放、压缩总次数，以及普通 / 强力与平均摘要指标（强制不单列；存在强制记录时在总次数旁显示感叹号，悬停显示强制次数）。0.7.1 起挂件只保留普通、强力、平均摘要三项指标，不再统计或展示已移除的自动小刀。
 - 展示逐次压缩记录：有实测 `promptDropTokens` 时完全不显示估算净释放或估算压缩后值，区间后值按 `tokensBefore − promptDropTokens` 折算，降幅按 `promptDropTokens / tokensBefore` 计算并以负百分比 `−xx.x%` 显示，实测值以小号绿色 `↓` 展示；只有实测缺失时才回退 `≈−` 估算，回退百分比同样带负号。另列出折叠 / 保留块、摘要 tok、重读、缓存保持率。
 - 折叠记录带无损归档统计时，在指标下显示“墓碑归档 N 条 · 无损可回取 / 原始 X → 墓碑 Y / 少占 Z”总览条；对应压缩记录显示“墓碑 N”标签。无归档的旧记录不显示该条。
 - 后台预热并约每 10 秒刷新共享缓存，打开弹窗直接读取缓存；手动刷新会强制读取最新 `overview()`。
 - 展示当前会话专属 Markdown 检查点的大小、精确字节与更新时间。已落盘时只提供“直接打开”“打开文件夹”两个图标按钮，不暴露文件名或路径；未落盘时不显示路径。
-- 采用 DSH 次级默认字号与宿主字体；正向绿色随宿主主题切换：亮色 `#4B9D6E`、暗色 `#7ED2A9`（依据 `body[data-ds-dark-theme]`）；支持中英文和窄屏。
+- 常驻百分比使用 DSH 次级字号变量；展开弹窗声明独立的 13px 基准字号与行高，不随全局字体放大而溢出。正向绿色随宿主主题切换：亮色 `#4B9D6E`、暗色 `#7ED2A9`（依据 `body[data-ds-dark-theme]`）；支持中英文和窄屏。
 
 设置页“ACC 压缩 → 计量与作用域”的 **覆盖 DSH 官方挂件**（`overrideOfficialDock`，默认开启）位于“思考块模式”上方。开启时用 ACC 挂件替换并隐藏 DSH 内置上下文挂件；关闭时 ACC 挂件不渲染，恢复官方挂件。该配置同样可在 `cordis.patch.yml` 的 `active-compression.config.overrideOfficialDock` 中设置。
 
 挂件源码位于 `src/client/acc-dock.ts`；检查点元数据与系统打开动作由 `src/dock-host.ts` 通过受信任的同源路由提供，Host 只 `stat` 会话专属文件，不读取或返回 Markdown 正文。
 
-## 三层上下文压缩
+## 两层上下文压缩
 
-ACC 0.7 在 normal/strong 摘要之外增加两个互补层次：
+ACC 0.7 在 normal/strong 摘要之外增加无损工具归档；0.7.1 起已彻底移除自动小刀层：
 
 1. **无损工具归档（`losslessToolArchive`，默认开启）**
    - `compress_context` 折叠工具结果前，把长度 ≥512 字符的原始工具文本用 zstd 写入本地 SQLite 账本；surface 上保留调用并留下 `[已归档] #id tool … sha256:…` 墓碑。
@@ -129,32 +129,29 @@ ACC 0.7 在 normal/strong 摘要之外增加两个互补层次：
    - 归档写入失败时本次压缩在提交前失败（`ACC_ARCHIVE_FAILED`），不会静默丢弃工具原文。
    - 压缩记录持久化 `archivedToolCount / archivedRawBytes / archivedTombBytes`（旧日志可缺省）；挂件据此聚合显示墓碑总览条与逐条墓碑标签。
    - 源码 `src/tombstone.ts`，最小归档实现来自 MIT 许可的 context-tomb-stone。
-2. **自动小刀（`microCut`，默认开启）**
-   - 在上下文超过 `max(24k, l1×45%)`（1M 窗口 l1=30% 时约 135k）且未到 L3 时，由 Host 自动把靠后的 8k–32k 旧对话段替换为一张本地确定性提取卡；不调用模型。
-   - 卡片刻意有损：优先保留用户约束、决定、报错、路径、命令、数字事实与待办，并受 3200 字符预算限制。
-   - 成本守卫吸收 `dsh-live-compact-x`：至少 8k 净收益；缓存重写回本 ≤8 个模型请求（命中价按 0.1× 计）；两次小刀之间至少新增 30k 对话 token；只切受保护尾部之前、最后一个摘要之后的连续旧块。
-   - 小刀记录为 `method: "micro"`，不增加普通/强力/强制计数，也不代替模型在 normal/strong/forced `compress_context` 前写会话检查点。它使用 `acc/compress` 同一写入组与投影，后续 normal/strong 可继续整理。
-   - 源码 `src/micro.ts` 与 `src/runtime.ts::runMicroCut`。
-3. **模型 normal/strong/forced 摘要**
+2. **模型 normal/strong/forced 摘要**
    - 保持原有语义压缩与检查点规则。若同时存在 CTM 独立插件，应先让工具结果墓碑化再做摘要；ACC 自身的归档步骤已内置这一顺序。
 
-两个开关位于设置页“压缩预算”顶部，也可在 `cordis.patch.yml` 的 `active-compression.config.losslessToolArchive` / `microCut` 设置。Host 每次工具执行/pre-step 都重新解析 volatile 包装，保存后下一次压缩或小刀判定立即生效，无需重启 DSH；`read_archived_tool` 始终保留用于读取既有账本，即使关闭新归档。`context_status` 末尾会附带 `Micro-cut diagnostic`，说明最近一次自动小刀是 below-threshold、blocked、no-candidate、rejected:growth/payback/net-gain 还是 triggered。原 `dsh-live-compact-x` 的中刀（卡片合并）与整套预设接管未并入；大刀由 ACC strong 保留。
+无损归档开关位于设置页“压缩预算”顶部，也可在 `cordis.patch.yml` 的 `active-compression.config.losslessToolArchive` 设置。Host 每次工具执行/pre-step 都重新解析 volatile 包装，保存后下一次压缩立即生效，无需重启 DSH；`read_archived_tool` 始终保留用于读取既有账本，即使关闭新归档。
+
+**0.7.1 彻底移除自动小刀。** 删除 `src/micro.ts`、`runMicroCut` 及请求前触发钩子；配置 schema/解析、提示词、投影方法枚举、统计分支、挂件 KPI/历史标签/样式和设置页字段全部不再包含小刀。升级后 `microCut` 不再是可开启的实验选项；已有 profile 若保留旧键，它只是被 schema 忽略的历史配置。依据：上游作者评审明确拒绝自动改写前缀；LazySweep（arXiv:2612.28038）指出缓存读价与写溢价不能靠固定 0.1× 前瞻可靠预测，高频重写可能反增输入账单。历史日志若含旧小刀记录，新版只读投影/统计会跳过不兼容记录，不会重新触发或展示它们。
 
 ### Phase 0：审计口径、只读取回与 Fresh 影子评估
 
-- **决策—请求关联**：新的压缩记录可保存 `decision {turn, step, anchorSeq}`；统计的 `promptDropTokens` 只比较同决策锚点与首个有效后续请求，历史记录缺显式锚点时取记录前最近有效 usage。自动 micro 不再借用旧的 `compress_context` 调用；`extra*` 只计本次手动压缩的 `context_status` / `compress_context` 锚点及其后一请求，自动 micro 不计调用成本。`requestsAfter` / `avoidedTokens` 截到下一次 ACC 改写为止，仍是毛估算而非增量账单。
+- **决策—请求关联**：新的压缩记录可保存 `decision {turn, step, anchorSeq}`；统计的 `promptDropTokens` 只比较同决策锚点与首个有效后续请求，历史记录完全没有显式锚点时取记录前最近有效 usage；显式 `anchorSeq:null` 不再回退借用旧 `compress_context` 调用。`extra*` 只计同次压缩决策的 `context_status` / `compress_context` 调用及其后一请求。`requestsAfter` / `avoidedTokens` 截到下一次 ACC 改写为止，仍是毛估算而非增量账单。
 - **整体缓存口径**：overview 新增 `cache`（日志可见口径）：总输入、未缓存/缓存读/写/输出、整体加权命中率、请求算术均值、含 ACC 边界的同路由相邻复用率、ACC 边界首请求数与未缓存输入。挂件历史行的“缓存”改为“稳态缓存”，因为它沿用 `prefixRetention`（跳过压缩边界），不代表整体。
 - **Fresh 影子评估（`freshShadow`，默认 false，仅配置）**：只观察 `tool/result`，在内存中用 Unicode码点/4代理量评估 4,096/8,192 两档与 `≤3072`、`≤原文37.5%` 两种预算；仅试算终端严格重复行折叠与搜索目录保留，不调用模型、不写 surface、不归档、不改事件；`context_status` 末尾显示只读 `Fresh shadow diagnostic`。重启清零，代理量不是实收 token，不用于自动改写或费用结算。
-- 本阶段不默认关闭 micro、不调整档位、不启用任何有损 Fresh 替换；跨存储故障注入、真实同任务 A/B 与任务质量盲评仍未完成。
+- 0.7.1 根据后续作者评审与论文证据已从代码、配置、提示词、统计与界面彻底删除小刀，而非仅切换默认值；不调整档位、不启用任何有损 Fresh 替换。跨存储故障注入、真实同任务 A/B 与任务质量盲评仍未完成。
 
 ## 第三方代码与版权声明
 
 本项目包含基于以下 MIT 许可开源项目独立改写的部分，完整许可证原文见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)：
 
-- **自动小刀策略**（`src/micro.ts`：刀长、净收益、缓存回本、增长门槛、局部提取卡思路）：来自 [Raysnows/dsh-live-compact-x](https://github.com/Raysnows/dsh-live-compact-x)（Copyright (c) 2026 Raysnows）；该项目衍生自 [Tranquillitatis-Lab/dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact)（原作者 MerkyorLynn，Copyright (c) 2026 MerkyorLynn）。
+- **上游 ACC 基线与评审**：[a1398394385/dsh-active-compression](https://github.com/a1398394385/dsh-active-compression)，Copyright (c) 2026 帅麾（GitHub @a1398394385，提交亦署名 Mr.XYS），MIT。本 fork 的 0.7.1 审计、里程碑状态守卫与移除小刀的决策参考其公开评审和主分支。
+- **研究归属（不包含代码）**：dsh-context-compression-improved（WilliamShi666 / drscrewdriver，MIT）与 dsh-prime-memory（drscrewdriver，MIT）仅作为比较研究，具体归属见第三方声明。
 - **无损工具归档**（`src/tombstone.ts`：最简账本、zstd 原文、墓碑格式与取回兼容）：来自 [Lng-ux/context-tomb-stone](https://github.com/Lng-ux/context-tomb-stone)（Copyright (c) 2026 Lng-ux）。
 
-ACC 自身其余代码同样采用 MIT 许可；上游版权声明仅适用于相应衍生部分。
+自动小刀及原 dsh-live-compact-x / dsh-live-compact 衍生代码已在 0.7.1 全部删除，不再随包分发；其历史版权曾记录在仓库历史版本中。ACC 自身其余代码同样采用 MIT 许可；上游版权声明仅适用于相应衍生部分。
 
 ## License
 

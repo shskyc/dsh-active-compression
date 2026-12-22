@@ -144,7 +144,7 @@ export function planWrites(
   fold: AccFoldState,
   manifest: readonly AccBlock[],
   compressed: ReadonlySet<string>,
-  method: 'normal' | 'strong' | 'micro',
+  method: 'normal' | 'strong',
   forced: boolean,
   body: string,
   placement: { turn: number; step: number },
