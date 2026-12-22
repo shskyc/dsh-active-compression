@@ -113,6 +113,13 @@ describe('plugin:active-compression/compress message projection', () => {
     expect(assistantOf(session).id).toBe(before.id)
   })
 
+  it('replays legacy micro records written before 0.7.1', () => {
+    const session = mixed()
+    const seq = assistantSeq(session)
+    appendPluginRecord(session, ACC_COMPRESS_RECORD_TYPE, data([{ seq, dropReasoning: true, dropText: false }], { method: 'micro' }))
+    expect(typesOf(assistantOf(session))).toEqual(['text', 'call:call-1-0'])
+  })
+
   it('accumulates rewrites of the same message across compressions', () => {
     const session = mixed()
     const seq = assistantSeq(session)

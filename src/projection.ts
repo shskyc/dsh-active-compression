@@ -43,6 +43,15 @@ export interface AccRewrite {
   dropText: boolean
 }
 
+/** 当前版本写出的压缩模式。 */
+export type AccCompressMethod = 'normal' | 'strong'
+
+/**
+ * 日志里可能出现的压缩模式。0.7.0 及更早版本写过 `micro`（自动小刀），
+ * 0.7.1 起不再产生，但旧日志仍要能读回与重放。
+ */
+export type AccStoredCompressMethod = AccCompressMethod | 'micro'
+
 /** One durable compression decision. */
 export interface AccCompressData {
   /** Decision-time correlation written by newer ACC versions; absent on historical records. */
@@ -71,7 +80,7 @@ export interface AccCompressData {
   /** Surface nodes holding the manifest blocks the model kept verbatim. */
   keepSeqs: SessionSeq[]
   /** `normal` places a summary; `strong` also resets the frozen prefix and every older summary. */
-  method: 'normal' | 'strong'
+  method: AccStoredCompressMethod
   /** Whether a host-enforced forced round requested the compression. */
   forced: boolean
   /** Whether no node was removed whole and the summary was appended at the tail. */
@@ -122,7 +131,7 @@ export const accCompressDataSchema: z.ZodType<AccCompressData> = z.object({
   }).strict()),
   compressedBlockIds: z.array(z.string().min(1)),
   keepSeqs: z.array(seqSchema),
-    method: z.enum(['normal', 'strong']),
+    method: z.enum(['normal', 'strong', 'micro']),
   forced: z.boolean(),
   degradedAppend: z.boolean(),
   depth: z.number().int().nonnegative(),
@@ -158,7 +167,7 @@ declare module '@deepseek-ai/dsh-llm' {
       /** Summary generation; every new summary increments it. */
       depth: number
       /** Whether the summary was appended, or also reset the frozen prefix and every older summary. */
-  method: 'normal' | 'strong'
+  method: AccStoredCompressMethod
       /** Present when a host-enforced forced round requested the compression. */
       forced?: true
     }
