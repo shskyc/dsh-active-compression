@@ -34,6 +34,8 @@ import {
 } from './runtime.ts'
 import { createAccTools } from './tools.ts'
 import { observeFreshShadow } from './fresh-shadow.ts'
+import { externalizeToolText } from './ingest-host.ts'
+import { openTombstoneStore } from './tombstone.ts'
 
 export const name = 'active-compression'
 export const inject = ['sessions', 'agents', 'tools', 'tokenMeter', 'sessionProjections', 'systemPrompt']
@@ -158,6 +160,38 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     if (!ownsSession(session)) return
     observeFreshShadow(session, event, readResolved().freshShadow)
     if (event.type === 'assistant/message') runtimeOf(session).anchor = anchorOf(event, session)
+  })
+
+  const ingestControlTools = new Set([
+    'context_status', 'compress_context', 'read_archived_tool', 'search_archived_tools',
+    'memory_search', 'memory_read_scene', 'conversation_search', 'skill',
+  ])
+  // 摄取时外置发生在工具刚返回、结果尚未落盘进入模型之前；只改这次新结果，不触碰旧前缀。
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = await next()
+    if (decision.kind !== 'accept' || 'value' in decision) return decision
+    const current = readResolved()
+    const agent = exec.agent
+    if (!current.ingestExternalize || exec.signal.aborted || agent === undefined || !isAccEligible(ctx, agent)) return decision
+    if (ingestControlTools.has(exec.name)) return decision
+    const content = decision.content ?? result.content
+    if (content.length !== 1) return decision
+    const only = content[0] as { type?: unknown; text?: unknown } | undefined
+    if (only?.type !== 'text' || typeof only.text !== 'string') return decision
+    try {
+      const externalized = externalizeToolText(openTombstoneStore(), {
+        sessionId: agent.session.header.id,
+        tool: exec.name,
+        callId: String(exec.callId),
+        raw: only.text,
+      })
+      if (externalized === null) return decision
+      return { ...decision, content: [{ type: 'text' as const, text: externalized.pointer }] }
+    } catch (error: unknown) {
+      // 优化失败不能吞掉已执行成功的工具结果：账本失败时保留原内容放行。
+      ctx.logger.warn(`active-compression: ingest externalization skipped for ${exec.name}: ${error instanceof Error ? error.message : String(error)}`)
+      return decision
+    }
   })
 
   ctx.on('agent/request-error', (payload, next) => {

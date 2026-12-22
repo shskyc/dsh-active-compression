@@ -27,6 +27,8 @@ import {
 import type { AccFoldState } from './rebuild.ts'
 import { blockId, planWrites } from './surface-writes.ts'
 import { archiveToolText, openTombstoneStore } from './tombstone.ts'
+import { buildWorkLedger } from './work-ledger.ts'
+import { isAccExternalizedText } from './ingest.ts'
 
 /** 连续多少个强制 step 失败后放弃强制、交给原生兜底。 */
 export const ACC_MAX_FORCED_FAILURES = 3
@@ -58,6 +60,11 @@ function archiveTargetTools(
     if (!targeted && !(strong && index <= view.zoneEdge)) continue
     const text = entry.message.content.map(block => block.type === 'text' ? block.text : '').join('')
     if (text.length < ACC_ARCHIVE_MIN_CHARS) continue
+    // 摄取时已外置的指针本身不是新的原始工具输出；保留其恢复 ID，供后续折叠继续指回原件。
+    if (isAccExternalizedText(text)) {
+      out.set(entry.node.seq, text)
+      continue
+    }
     const archived = archiveToolText(store, {
       sessionId: session.header.id,
       tool: callNames.get(entry.message.toolCallId) ?? 'tool',
@@ -261,7 +268,7 @@ export function compressContext(
   keep: readonly string[],
   summary: string,
   forced: boolean,
-  options: { archive?: boolean } = {},
+  options: { archive?: boolean; workLedger?: boolean } = {},
 ): string {
   const { params, view } = snapshot
   const manifest = runtime.manifest
@@ -303,8 +310,8 @@ export function compressContext(
       'ACC_OVER_TARGET',
     )
   }
-  const body = summary.trim()
-  if (body === '') {
+  const modelBody = summary.trim()
+  if (modelBody === '') {
     throw new AccCompactionError('summary must not be empty.', 'ACC_EMPTY_SUMMARY')
   }
   const keptNumbers = new Set(kept.map(block => block.number))
@@ -314,18 +321,36 @@ export function compressContext(
   // 强压缩允许纯重置：冻结区与旧摘要并入新摘要，清单内没有要压的块也能提交。
   const merged = method === 'strong' ? view.zoneTokens : 0
   const budget = computeSummaryBudget(compressedTokens, merged, params)
-  const summaryTokens = pricing.text(body)
-  if (summaryTokens > budget) {
+  const modelSummaryTokens = pricing.text(modelBody)
+  if (modelSummaryTokens > budget) {
     throw new AccCompactionError(
       compressed.length === 0 && method !== 'strong'
-        ? `keep covers the entire manifest — nothing would be compressed, so the summary budget is 0 (${summaryTokens} > ${budget}); unkeep some candidate blocks.`
-        : `summary is ${summaryTokens} tokens, over the budget ${budget} = min((compressed ${compressedTokens} + merged old summaries ${merged}) / ${params.summaryDivisor}, ${params.summaryBudgetMax}); shorten it.`,
+        ? `keep covers the entire manifest — nothing would be compressed, so the summary budget is 0 (${modelSummaryTokens} > ${budget}); unkeep some candidate blocks.`
+        : `summary is ${modelSummaryTokens} tokens, over the budget ${budget} = min((compressed ${compressedTokens} + merged old summaries ${merged}) / ${params.summaryDivisor}, ${params.summaryBudgetMax}); shorten it.`,
       'ACC_SUMMARY_OVER_BUDGET',
     )
   }
   if (compressed.length === 0 && merged === 0) {
     throw new AccCompactionError('Nothing to compress: the manifest minus keep intersects no active block.', 'ACC_NOTHING_TO_COMPRESS')
   }
+  let ledger: string | null = null
+  if (options.workLedger !== false) {
+    const foldedSeqs = new Set<number>()
+    for (const block of compressed) foldedSeqs.add(block.ref.seq)
+    if (method === 'strong') {
+      for (const entry of view.entries.slice(0, view.zoneEdge + 1)) {
+        for (const block of entry.blocks) foldedSeqs.add(block.ref.seq)
+      }
+      // 强压缩会丢弃旧摘要；从日志仍保留的原始工具结果重建整个会话执行事实，
+      // 不依赖旧摘要是否携带账本。原始节点 seq 可能晚于摘要宿主节点，不能按宿主 seq 截断。
+      for (const event of session.snapshotEvents()) {
+        if (event.type === 'tool/result') foldedSeqs.add(event.seq)
+      }
+    }
+    ledger = buildWorkLedger(session.snapshotEvents(), foldedSeqs)
+  }
+  // 模型摘要受原预算约束；账本是独立有界的宿主证据区，完整计入写入后的摘要 token。
+  const body = ledger === null ? modelBody : `${modelBody}\n\n${ledger}`
   let toolStubTexts: ReadonlyMap<number, string> | undefined
   let archiveBatch: ReturnType<typeof archiveTargetTools> | undefined
   if (options.archive === true) {
@@ -402,6 +427,7 @@ export function compressContext(
     projectedTokensAfter: projectedAfter,
     tier: afterTier,
     countedAsSuccess,
+    ...(ledger === null ? {} : { workLedger: { included: true, chars: ledger.length } }),
     ...(!countedAsSuccess && snapshot.plan.tier === 'L2'
       ? { warning: `compressed ${reclaimedTokens} tokens is under minCompress ${params.minCompress}; allowed with warning at L2 tier.` }
       : {}),

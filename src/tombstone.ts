@@ -15,6 +15,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import crypto from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { redactLedgerText } from './work-ledger.ts'
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -102,7 +103,8 @@ export function extractFacts(text, limit = 4) {
     cands.push({ p, i, t })
   }
   cands.sort((a, b) => a.p - b.p || a.i - b.i)
-  return cands.slice(0, limit).map(c => c.t)
+  // 墓碑会进入模型/工具卡片；原始字节仍在 blob，摘要事实采用同一 best-effort 脱敏。
+  return cands.slice(0, limit).map(c => redactLedgerText(c.t))
 }
 
 /** 与 CTM 相同格式的墓碑文本，含账本 id 和原文哈希前缀。 */
@@ -112,7 +114,7 @@ export function tombstoneMarker(id, tool, facts, hash) {
   return `[已归档] #${id} ${tool || 'tool'} ${brief} · sha256:${hash.slice(0, 8)}`
 }
 
-function writeOnceTx(store, sessionId, tool, callId, text, now) {
+function writeOnceTx(store, sessionId, tool, callId, text, now, reason = 'acc-compress') {
   const { db } = store
   const hash = sha256(text)
   let tx = false
@@ -135,8 +137,8 @@ function writeOnceTx(store, sessionId, tool, callId, text, now) {
     }
     db.prepare(
       `INSERT INTO ledger(at, session_id, turn, step, call_id, tool, args_digest, reason, blob_hash, facts, snippet, state, last_read)
-       VALUES (?,?,?,?,?,?,?,'acc-compress',?,?,?,'kept',?)`,
-    ).run(now, sessionId, null, null, callId ?? null, tool ?? 'tool', null, hash, JSON.stringify(extractFacts(text)), text.replace(/\s+/g, ' ').slice(0, 160), null)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,'kept',?)`,
+    ).run(now, sessionId, null, null, callId ?? null, tool ?? 'tool', null, reason, hash, JSON.stringify(extractFacts(text)), text.replace(/\s+/g, ' ').slice(0, 160), null)
     const id = Number(db.prepare('SELECT last_insert_rowid() AS n').get().n)
     const tomb = tombstoneMarker(id, tool, extractFacts(text), hash)
     db.prepare('UPDATE ledger SET tombstone = ? WHERE id = ?').run(tomb, id)
@@ -149,10 +151,10 @@ function writeOnceTx(store, sessionId, tool, callId, text, now) {
 }
 
 /** 把一段工具原文写入账本并返回墓碑；同会话同内容会复用已有 id。 */
-export function archiveToolText(store, { sessionId, tool, callId, text, now = Date.now() }) {
+export function archiveToolText(store, { sessionId, tool, callId, text, now = Date.now(), reason = 'acc-compress' }) {
   let lastErr
   for (let attempt = 0; attempt < 3; attempt++) {
-    try { return writeOnceTx(store, sessionId, tool, callId, text, now) } catch (error) {
+    try { return writeOnceTx(store, sessionId, tool, callId, text, now, reason) } catch (error) {
       lastErr = error
       if (!/SQLITE_BUSY|UNIQUE constraint|database is locked/i.test(String(error?.message ?? error))) throw error
     }

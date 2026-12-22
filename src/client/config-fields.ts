@@ -11,6 +11,8 @@ import type { AccCompactionLocaleKey } from './locales.ts'
 export type AccConfigField =
   | 'overrideOfficialDock'
   | 'losslessToolArchive'
+  | 'workLedger'
+  | 'ingestExternalize'
   | 'thinkingMode'
   | 'l1'
   | 'l1Unit'
@@ -127,6 +129,22 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
         kind: 'boolean',
         labelKey: 'fieldLosslessToolArchiveLabel',
         hintKey: 'fieldLosslessToolArchiveHint',
+        trueLabelKey: 'choiceFeatureOn',
+        falseLabelKey: 'choiceFeatureOff',
+      },
+      {
+        field: 'workLedger',
+        kind: 'boolean',
+        labelKey: 'fieldWorkLedgerLabel',
+        hintKey: 'fieldWorkLedgerHint',
+        trueLabelKey: 'choiceFeatureOn',
+        falseLabelKey: 'choiceFeatureOff',
+      },
+      {
+        field: 'ingestExternalize',
+        kind: 'boolean',
+        labelKey: 'fieldIngestExternalizeLabel',
+        hintKey: 'fieldIngestExternalizeHint',
         trueLabelKey: 'choiceFeatureOn',
         falseLabelKey: 'choiceFeatureOff',
       },

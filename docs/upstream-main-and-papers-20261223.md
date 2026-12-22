@@ -1,6 +1,6 @@
 # 作者 main 变更与上下文压缩论文研究记录（2026-12-23）
 
-> 适用版本：本地 fork `0.7.1`。
+> 适用版本：本地 fork `0.7.1` 的历史决策及 `0.8.0` 的三项落地。
 > 上游：`a1398394385/dsh-active-compression`，本次核对 `origin/main` = `fafe2e04f54436d476afbd736036f11b33bcc852`（v0.6.0 线）。
 > 论文：作者文档 `agent-context-compaction-landscape.md` 末尾列出的 21 篇 arXiv 论文；官方 arXiv API 元数据与 PDF 均成功获取（21/21），PDF/提取文本保存在本地临时研究目录，不随 npm 包分发。
 
@@ -90,7 +90,17 @@ Context-Folding、CompactionRL、RECAP、SUPO、AgentFold、CAT、ReSum、InftyT
 7. **设置页历史分页**：历史压缩记录每页 10 条，显示当前范围与第 x / y 页；筛选或切换时间范围回到第 1 页，记录减少时夹到有效末页，首/末页按钮禁用。
 8. **挂件排版独立**：展开弹窗使用自身 13px 基准字号，常驻百分比仍绑定 DSH 次级字号变量，避免全局字体放大挤坏面板。
 
-## 5. 仍需验证
+## 5. 0.8.0 三项高价值落地
+
+结合外部 GitHub 插件调研（`Context-mode`、`billion-context`、`Maskpoint`、`Context Loom`、`pi-prefix-cache-compaction`、`hermes-warm-compaction` 等），只采用与本地 ACC 兼容且不需自动改前缀的三项：
+
+1. **确定性工作账本**（`src/work-ledger.ts`，`workLedger` 默认开）：从被折叠工具调用/结果确定性提取成功/失败、显式退出码或 unknown、首错误、验证命令与成功文件编辑；有界、best-effort 脱敏，附在模型摘要之后但不是模型所写，计入 `summaryTokens`。strong 从不可变原始事件补齐事实。
+2. **摄取时无损外置**（`src/ingest.ts`、`ingest-host.ts`，`ingestExternalize` 默认关）：仅新返回的大单个文本结果，归档原文后以确定性结构摘要+稳定归档指针替换当前视图；不改旧前缀，已有指针绝不二次归档或改写；失败回退原文。
+3. **归档索引与来源检索**：同账本内独立 chunks/word FTS/trigram FTS/RRF 增量索引，支持旧归档补建、当前会话隔离、Markdown 标题与行范围来源；新增只读 `search_archived_tools`，精确读取仍走 `read_archived_tool`。
+
+仍未采用：额外学习式压缩器/query-aware模型、自动前缀遮蔽调度、后台并行摘要、warm-cache 主动预热（当前未见 DSH 暴露所需 raw request 回放 seam）。它们保留在外部调研报告中作为后续候选，不宣称已实现。
+
+## 6. 仍需验证
 
 - 小刀移除后真实长期费用、强制 strong 频率与任务正确率的影响，需要同任务配对 A/B；本轮只完成静态删除与自动化回归，不声称已经观测到账单或质量收益。
 - 缓存租买在线调度若要在本地实现，需要真实 provider 写/读价倍率、TTL、路由粘性与累计租金账本；当前只采纳“不要默认静态预测”的结论，不伪称已实现 LazySweep。
