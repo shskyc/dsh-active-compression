@@ -1,7 +1,7 @@
 {
   "name": "dsh-active-compression",
   "description": "Model-driven two-zone incremental context compaction with prefix-stable summary nodes",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "icon": "./icon.svg",
   "license": "MIT",
   "repository": {
