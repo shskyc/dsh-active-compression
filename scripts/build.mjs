@@ -18,7 +18,7 @@ for (const file of readdirSync(GENERATED_DIR)) {
   copyFileSync(join(GENERATED_DIR, file), join(LIB_DIR, file))
 }
 
-execFileSync('pnpm', ['exec', 'tsc', '-b', 'tsconfig.json'], {
+execFileSync(process.execPath, [join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '-b', 'tsconfig.json'], {
   cwd: ROOT,
   stdio: 'inherit',
 })

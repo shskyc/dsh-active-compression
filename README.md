@@ -156,6 +156,11 @@ ACC 0.7 在 normal/strong 摘要之外增加无损工具归档；0.7.1 起已彻
 - **折叠图像稳定引用（`mediaArchive`，实验性，默认关闭）**：折叠含图片的消息前，仅把 DSH 不可变 `ImageAttachmentRef` 与尺寸/字节/来源 seq 元数据写入同账本独立 `acc_archived_images` 表，按会话幂等去重，不复制或改写原图字节。摘要末尾附宿主生成的 `Archived images` 索引（最多直接列 12 张，其余披露数量，文件名清洗控制字符）；新增只读 `read_archived_image(id)` 按当前会话返回元数据并重新渲染原图 attachment，工具说明和文本明确图像是不可信历史数据。旧附件引用仍由 DSH attachment store 持久化；不跨会话读取、不转写 OCR、不把原图改成文字摘要。
 - 两项均可在设置页“压缩预算”顶部热切换，默认关闭。0.8.0 原有工作账本仍默认开启；没有引入自动清扫、额外默认模型调用、学习式压缩器或第三方代码。真实费用收益、provider 命中率与图像召回后的任务收益仍需实测。
 
+### 0.9.1：warmHandoff 输出上限与提示词修复（候选，不改变默认）
+
+- **问题**：后台 warm 请求的 `maxTokens=1200` 同时包含隐藏推理 token；真实沙箱样本中两次 `stop=length` 请求的 reasoning 分别为 818/853，仅给可见 handoff 留下 382/347 token 就被截断并被安全丢弃。
+- **修复**：保持原请求前缀逐对象不变（不改 system/tools/messages/路由），只在尾部指令中明确“简洁、约 500 token 内的短条目 handoff”；`maxTokens` 改为按 `summaryBudgetMax` 推导（草稿目标 200–600 token + 隐藏推理余量 1500，硬顶默认 2400，仍可由 `WarmHandoffDeps.maxTokens` 覆盖）。`collectWarmDraft` 仍严格要求 `finish=stop` 且无工具调用，`stop=length` 仍丢弃；新增仅含原因/token 计数、不含草稿正文的有界 `WarmHandoffManager.diagnostics()`（最多 32 条）。`warmHandoff` 仍默认关闭。
+
 ## 第三方代码与版权声明
 
 本项目包含基于以下 MIT 许可开源项目独立改写的部分，完整许可证原文见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)：

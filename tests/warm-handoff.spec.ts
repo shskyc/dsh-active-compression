@@ -6,8 +6,12 @@ import type { AccSnapshot } from '../src/runtime.ts'
 import {
   buildWarmRequest,
   collectWarmDraft,
+  collectWarmDraftOutcome,
   WarmHandoffManager,
+  warmHandoffMaxTokens,
+  WARM_HANDOFF_DIAGNOSTIC_LIMIT,
   WARM_HANDOFF_INSTRUCTION,
+  WARM_HANDOFF_MAX_TOKENS,
   WARM_HANDOFF_PURPOSE,
   warmHandoffNotice,
 } from '../src/warm-handoff.ts'
@@ -93,7 +97,8 @@ describe('cache-aware background warm handoff', () => {
     expect(warm.temperature).toBe(original.temperature)
     expect(warm.sessionId).toBe(original.sessionId)
     expect(warm.purpose).toBe(WARM_HANDOFF_PURPOSE)
-    expect(warm.maxTokens).toBe(1_200)
+    expect(warm.maxTokens).toBe(warmHandoffMaxTokens(snapshot()))
+    expect(warm.maxTokens).toBe(2_100)
     expect(warm.signal).not.toBe(original.signal)
     // 原请求前缀逐对象不变；新请求只在末尾增加最终 assistant 回复和一条指令。
     expect(warm.messages.slice(0, original.messages.length)).toEqual(original.messages)
@@ -206,5 +211,88 @@ describe('cache-aware background warm handoff', () => {
     expect(warm.maxTokens).toBe(300)
     expect(warm.signal).toBe(signal)
     expect(warm.tools).toBe(original.tools)
+  })
+
+  it('derives a bounded output cap with reasoning headroom and respects summary budget / configured cap', () => {
+    const snap = (summaryBudgetMax: number | undefined) => ({ params: { summaryBudgetMax } } as unknown as AccSnapshot)
+    expect(WARM_HANDOFF_MAX_TOKENS).toBe(2_400)
+    expect(warmHandoffMaxTokens(snap(8_000))).toBe(2_100)
+    expect(warmHandoffMaxTokens(snap(300))).toBe(1_800)
+    expect(warmHandoffMaxTokens(snap(50))).toBe(1_700)
+    expect(warmHandoffMaxTokens(snap(undefined))).toBe(2_100)
+    expect(warmHandoffMaxTokens(snap(8_000), 1_500)).toBe(1_500)
+  })
+
+  it('reports bounded outcome diagnostics for length/tool-call/non-stop/empty without exposing draft text', async () => {
+    const signal = new AbortController().signal
+    const run = (chunks: StreamChunk[]) => collectWarmDraftOutcome((async function* () { for (const chunk of chunks) yield chunk })(), signal)
+    const usage = { type: 'usage', usage: { inputTokens: 10, outputTokens: 1_200, reasoningTokens: 850 } } as StreamChunk
+    const length = await run([
+      { type: 'text-delta', index: 0, text: 'SECRET_PARTIAL_TEXT' } as StreamChunk,
+      usage,
+      { type: 'finish', reason: { kind: 'max-tokens' } } as StreamChunk,
+    ])
+    expect(length.text).toBeNull()
+    expect(length.outcome).toMatchObject({ reason: 'length', finishKind: 'max-tokens', outputTokens: 1_200, reasoningTokens: 850 })
+    expect(length.outcome.textChars).toBe('SECRET_PARTIAL_TEXT'.length)
+    expect(JSON.stringify(length.outcome)).not.toContain('SECRET_PARTIAL_TEXT')
+    const tool = await run([
+      { type: 'text-delta', index: 0, text: 'x' } as StreamChunk,
+      { type: 'tool-call-delta', index: 1, id: 'c', argumentsDelta: '{}' } as StreamChunk,
+      { type: 'finish', reason: { kind: 'stop' } } as StreamChunk,
+    ])
+    expect(tool).toMatchObject({ text: null, outcome: { reason: 'tool-call' } })
+    const nonStop = await run([{ type: 'finish', reason: { kind: 'error', failure: { code: 'X', message: 'bad' } } } as StreamChunk])
+    expect(nonStop).toMatchObject({ text: null, outcome: { reason: 'non-stop' } })
+    const empty = await run([{ type: 'text-delta', index: 0, text: '   ' } as StreamChunk, { type: 'finish', reason: { kind: 'stop' } } as StreamChunk])
+    expect(empty).toMatchObject({ text: null, outcome: { reason: 'empty' } })
+    const ok = await run([
+      { type: 'text-delta', index: 0, text: 'draft body' } as StreamChunk,
+      { type: 'usage', usage: { inputTokens: 10, outputTokens: 20, reasoningTokens: 10 } } as StreamChunk,
+      { type: 'finish', reason: { kind: 'stop' } } as StreamChunk,
+    ])
+    expect(ok).toMatchObject({ text: 'draft body', outcome: { reason: 'ok', outputTokens: 20, reasoningTokens: 10 } })
+  })
+
+  it('keeps stop=length discarded but records bounded diagnostics without draft body and without relaxing finish=stop', async () => {
+    const manager = new WarmHandoffManager({
+      stream: () => (async function* () {
+        yield { type: 'text-delta', index: 0, text: 'SECRET_DRAFT_BODY' } as StreamChunk
+        yield { type: 'usage', usage: { inputTokens: 20, outputTokens: 1_200, reasoningTokens: 818 } } as StreamChunk
+        yield { type: 'finish', reason: { kind: 'max-tokens' } } as StreamChunk
+      })(),
+      now: () => 1_000,
+    })
+    manager.setEnabled(true)
+    const session = fakeSession('length-case')
+    manager.observe(capturedRequest({ sessionId: 'length-case' }), () => (async function* () {})())
+    await manager.maybeStart(session, snapshot(), ANCHOR)
+    expect(manager.peek(session, ANCHOR)).toBeNull()
+    const diag = manager.diagnostics()
+    expect(diag).toHaveLength(1)
+    expect(diag[0]).toMatchObject({ sessionId: 'length-case', reason: 'length', finishKind: 'max-tokens', outputTokens: 1_200, reasoningTokens: 818, maxTokens: 2_100 })
+    expect(JSON.stringify(diag)).not.toContain('SECRET_DRAFT_BODY')
+    expect(manager.diagnostics(0)).toEqual([])
+
+    const okManager = enabledManager(successfulStream('SECRET_VALID_DRAFT'))
+    okManager.observe(capturedRequest(), () => (async function* () {})())
+    await okManager.maybeStart(fakeSession(), snapshot(), ANCHOR)
+    const okDiag = okManager.diagnostics()
+    expect(okDiag).toHaveLength(1)
+    expect(okDiag[0]).toMatchObject({ sessionId: 's-warm', reason: 'ok' })
+    expect(JSON.stringify(okDiag)).not.toContain('SECRET_VALID_DRAFT')
+  })
+
+  it('bounds diagnostic history to WARM_HANDOFF_DIAGNOSTIC_LIMIT entries', async () => {
+    const manager = enabledManager(successfulStream('tiny'))
+    for (let i = 0; i < WARM_HANDOFF_DIAGNOSTIC_LIMIT + 5; i += 1) {
+      const id = `s-${i}`
+      manager.observe(capturedRequest({ sessionId: id }), () => (async function* () {})())
+      await manager.maybeStart(fakeSession(id), snapshot(), ANCHOR)
+    }
+    const diag = manager.diagnostics()
+    expect(diag).toHaveLength(WARM_HANDOFF_DIAGNOSTIC_LIMIT)
+    expect(diag[0]?.sessionId).toBe('s-5')
+    expect(diag.at(-1)?.sessionId).toBe(`s-${WARM_HANDOFF_DIAGNOSTIC_LIMIT + 4}`)
   })
 })
