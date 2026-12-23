@@ -5,6 +5,7 @@
  */
 
 import {
+  effectiveIngestMinChars,
   INGEST_DEFAULT_MIN_CHARS,
   planIngestReplacement,
   renderIngestPointer,
@@ -34,12 +35,15 @@ export function externalizeToolText(store: unknown, input: {
   callId: string
   raw: string
   minChars?: number
+  textMinChars?: number
   now?: number
 }): IngestExternalization | null {
   const minChars = input.minChars ?? INGEST_DEFAULT_MIN_CHARS
   if (Array.from(input.raw).length < minChars) return null
   const reduction = summarizeToolOutput(input.raw, input.tool)
   if (reduction === null) return null
+  const threshold = effectiveIngestMinChars(reduction.reducer, minChars, input.textMinChars)
+  if (Array.from(input.raw).length < threshold) return null
   // 先以保守占位上界估算，只有当摘要+指针确实显著短于原文才写账本。
   const probe = renderIngestPointer({
     id: Number.MAX_SAFE_INTEGER,
@@ -63,6 +67,7 @@ export function externalizeToolText(store: unknown, input: {
     tool: input.tool,
     raw: input.raw,
     minChars,
+    ...(input.textMinChars === undefined ? {} : { textMinChars: input.textMinChars }),
   })
   if (planned === null) return null
   return {

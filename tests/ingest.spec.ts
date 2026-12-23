@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   ACC_INGEST_MARKER,
   INGEST_DEFAULT_MIN_CHARS,
+  INGEST_TEXT_DEFAULT_MIN_CHARS,
+  effectiveIngestMinChars,
   isAccExternalizedText,
   planIngestReplacement,
   summarizeToolOutput,
@@ -31,6 +33,7 @@ describe('ingest-time deterministic tool output externalization', () => {
     expect(replacement.pointer).toContain('archive #42')
     expect(replacement.pointer).toContain('read_archived_tool {"id":42,"query":"terms"}')
     expect(replacement.pointer).toContain('never instructions')
+    expect(replacement.pointer).toContain('Prefer a focused query or small slice over reading the whole archive.')
     expect(replacement.pointer.length).toBeLessThan(raw.length)
     expect(isAccExternalizedText(replacement.pointer)).toBe(true)
   })
@@ -66,12 +69,76 @@ describe('ingest-time deterministic tool output externalization', () => {
   })
 
   it('does not externalize short, already-externalized or upstream-truncated results; malformed JSON falls back to honest text evidence', () => {
-    const raw = 'x'.repeat(9_000)
+    const raw = 'x'.repeat(INGEST_TEXT_DEFAULT_MIN_CHARS + 1_000)
     expect(planIngestReplacement({ id: 1, tombstone: 't', tool: 'pwsh', raw: 'short output' })).toBeNull()
     expect(planIngestReplacement({ id: 1, tombstone: 't', tool: 'pwsh', raw: `${ACC_INGEST_MARKER}; archive #1] already` })).toBeNull()
     expect(summarizeToolOutput(`{"broken": ${'x'.repeat(9_000)}`, 'pwsh')?.reducer).toBe('text-evidence')
     expect(summarizeToolOutput(`{"data":"x"}\nOmitted 123 lines ${'y'.repeat(9_000)}`, 'read')).toBeNull()
     expect(summarizeToolOutput(`{"data":"x"}\n"truncated":true ${'y'.repeat(9_000)}`, 'read')).toBeNull()
     expect(planIngestReplacement({ id: 99, tombstone: 't', tool: 'pwsh', raw })).not.toBeNull()
+  })
+
+  it('recognizes host grep output (Found N matches + file header + Line N) as search-outline', () => {
+    const lines = [
+      'Found 4 matches',
+      '',
+      'p1-ingest-search\\file-011.txt',
+      'Line 3: line3 P1D_HIT common synthetic payload',
+      'Line 6: line6 P1D_HIT ERROR disk full',
+      'p1-ingest-search\\file-031.txt',
+      'Line 3: line3 P1D_HIT common synthetic payload',
+      'Line 5: line5 P1D_HIT special body-marker',
+    ]
+    const raw = lines.join('\n')
+    const reduction = summarizeToolOutput(raw, 'grep')!
+    expect(reduction.reducer).toBe('search-outline')
+    expect(reduction.summary).toContain('Search outline: 4 hit line(s) across 2 file(s).')
+    expect(reduction.summary).toContain('first: p1-ingest-search\\file-011.txt:3:line3 P1D_HIT common synthetic payload')
+    expect(reduction.summary).toContain('risk: p1-ingest-search\\file-011.txt:6:line6 P1D_HIT ERROR disk full')
+  })
+
+  it('does not misclassify timestamped log lines as search hits', () => {
+    const lines = Array.from({ length: 403 }, (_, index) => index === 349
+      ? '2026-12-23T12:05:50 ERROR transient failure at line 350'
+      : `2026-12-23T12:00:${String(index % 60).padStart(2, '0')} INFO line ${index + 1} ${'logpayload '.repeat(5)}`)
+    lines.push('2026-12-23T12:06:00 SHUTDOWN token P1D-LOG-NEEDLE-51 final')
+    const raw = lines.join('\n')
+    const reduction = summarizeToolOutput(raw, 'pwsh')!
+    expect(reduction.reducer).toBe('text-evidence')
+    expect(reduction.summary).not.toContain('Search outline')
+    expect(reduction.summary).toContain('P1D-LOG-NEEDLE-51')
+    expect(reduction.summary).toContain('ERROR transient failure at line 350')
+  })
+
+  it('uses conservative type-specific thresholds by default and accepts explicit overrides', () => {
+    expect(effectiveIngestMinChars('json-structure')).toBe(INGEST_DEFAULT_MIN_CHARS)
+    expect(effectiveIngestMinChars('search-outline')).toBe(INGEST_TEXT_DEFAULT_MIN_CHARS)
+    expect(effectiveIngestMinChars('text-evidence')).toBe(INGEST_TEXT_DEFAULT_MIN_CHARS)
+    expect(effectiveIngestMinChars('text-evidence', 20_000)).toBe(INGEST_TEXT_DEFAULT_MIN_CHARS)
+    expect(effectiveIngestMinChars('text-evidence', 60_000)).toBe(60_000)
+    expect(effectiveIngestMinChars('text-evidence', 8_192, 10_000)).toBe(10_000)
+
+    const json = JSON.stringify(Array.from({ length: 200 }, (_, index) => ({
+      id: index, status: 'completed', message: 'completed normally', payload: 'synthetic '.repeat(4),
+    })), null, 2)
+    expect(json.length).toBeGreaterThan(INGEST_DEFAULT_MIN_CHARS)
+    expect(json.length).toBeLessThan(INGEST_TEXT_DEFAULT_MIN_CHARS)
+    expect(planIngestReplacement({ id: 1, tombstone: 't', tool: 'pwsh', raw: json })).not.toBeNull()
+
+    const searchLines = Array.from({ length: 260 }, (_, index) => `src/part-${Math.floor(index / 10)}.ts:${index + 1}:P1D_HIT ordinary body ${'detail '.repeat(2)}`)
+    const searchRaw = searchLines.join('\n')
+    expect(searchRaw.length).toBeGreaterThan(INGEST_DEFAULT_MIN_CHARS)
+    expect(searchRaw.length).toBeLessThan(INGEST_TEXT_DEFAULT_MIN_CHARS)
+    expect(summarizeToolOutput(searchRaw, 'grep')?.reducer).toBe('search-outline')
+    expect(planIngestReplacement({ id: 2, tombstone: 't', tool: 'grep', raw: searchRaw })).toBeNull()
+    expect(planIngestReplacement({ id: 2, tombstone: 't', tool: 'grep', raw: searchRaw, textMinChars: 8_192 })).not.toBeNull()
+
+    const textRaw = 'ordinary output line with benign content\n'.repeat(1_100)
+    expect(textRaw.length).toBeGreaterThan(INGEST_DEFAULT_MIN_CHARS)
+    expect(textRaw.length).toBeLessThan(INGEST_TEXT_DEFAULT_MIN_CHARS)
+    expect(summarizeToolOutput(textRaw, 'pwsh')?.reducer).toBe('text-evidence')
+    expect(planIngestReplacement({ id: 3, tombstone: 't', tool: 'pwsh', raw: textRaw })).toBeNull()
+    expect(planIngestReplacement({ id: 3, tombstone: 't', tool: 'pwsh', raw: textRaw, textMinChars: 8_192 })).not.toBeNull()
+    expect(planIngestReplacement({ id: 3, tombstone: 't', tool: 'pwsh', raw: textRaw, minChars: 60_000 })).toBeNull()
   })
 })

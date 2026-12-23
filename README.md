@@ -161,6 +161,12 @@ ACC 0.7 在 normal/strong 摘要之外增加无损工具归档；0.7.1 起已彻
 - **问题**：后台 warm 请求的 `maxTokens=1200` 同时包含隐藏推理 token；真实沙箱样本中两次 `stop=length` 请求的 reasoning 分别为 818/853，仅给可见 handoff 留下 382/347 token 就被截断并被安全丢弃。
 - **修复**：保持原请求前缀逐对象不变（不改 system/tools/messages/路由），只在尾部指令中明确“简洁、约 500 token 内的短条目 handoff”；`maxTokens` 改为按 `summaryBudgetMax` 推导（草稿目标 200–600 token + 隐藏推理余量 1500，硬顶默认 2400，仍可由 `WarmHandoffDeps.maxTokens` 覆盖）。`collectWarmDraft` 仍严格要求 `finish=stop` 且无工具调用，`stop=length` 仍丢弃；新增仅含原因/token 计数、不含草稿正文的有界 `WarmHandoffManager.diagnostics()`（最多 32 条）。`warmHandoff` 仍默认关闭。
 
+### 0.9.2：ingestExternalize 门槛按类型保守化（不改变默认关闭）
+
+- **P2 实测问题**：沙箱 3 类输出 ON/OFF 对照中，49.7k 字符大 JSON 外置净省 65,036 tokens / 15,394ms（避免原文膨胀触发 forced strong 强压）；但 16.7k 搜索输出净增 16,163 tokens / 2,050ms、40.8k 长日志净增 12,298 tokens / 14,448ms——指针摘要未含精确答案导致模型多次 `read_archived_tool`，额外轮次重发上下文成本超过替换节省。日志时间戳行 `2026-12-23T12:00:01` 被旧解析误判为 `file:line:body` 搜索命中，DSH grep 输出 `Found N matches` + `Line N:` 又不被旧解析识别而退化为 text-evidence。
+- **修复**：`src/ingest.ts` 识别宿主 grep 输出格式并拒绝时间戳伪命中；`ingestExternalize` 新增按输出类型的默认门槛——结构化 JSON 用 `ingestMinChars`（默认 8192 字符），搜索大纲/普通文本用 `ingestTextMinChars`（默认 49152 字符），两者均可在设置页调整且全局取较高门槛（volatile、空值回退内置默认）。指针恢复提示补充“优先用聚焦 query 或小 slice，避免整段重读”。安全边界保持不变：只处理新返回的大单个文本结果，摘要+指针严格更短才替换，不改旧前缀；已有指针、上游 truncated/Omitted 不处理，归档失败回退原文，不增加模型调用或自动前缀清扫。
+- **测试**：新增 grep 格式识别、时间戳不误判、类型门槛/自定义覆盖/全局下限、指针提示、配置默认值与集成阈值测试；全量 Vitest 与正式构建见提交记录。
+
 ## 第三方代码与版权声明
 
 本项目包含基于以下 MIT 许可开源项目独立改写的部分，完整许可证原文见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)：

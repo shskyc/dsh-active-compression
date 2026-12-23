@@ -53,10 +53,12 @@ export type AccSettingsSectionProps = PropsRuntime<'settings.section'> & PropsLo
 type Translate = AccSettingsSectionProps['t']
 
 /** 数字字段在读值后跟随的单位文案键。 */
-type UnitKey = 'unitTokens' | 'unitKT' | 'unitPercent' | 'unitTurns' | 'unitItems' | 'unitWindowShare' | 'unitPx' | 'unitKB'
+type UnitKey = 'unitTokens' | 'unitKT' | 'unitPercent' | 'unitTurns' | 'unitItems' | 'unitWindowShare' | 'unitPx' | 'unitKB' | 'unitChars'
 
 const FIELD_UNITS: Partial<Record<AccConfigField, UnitKey>> = {
   manifestRenderBudget: 'unitTokens',
+  ingestMinChars: 'unitChars',
+  ingestTextMinChars: 'unitChars',
   tailTurns: 'unitTurns',
   tailUserMessages: 'unitItems',
   milestoneSteps: 'unitItems',

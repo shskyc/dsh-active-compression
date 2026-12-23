@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { ACC_INGEST_MARKER } from '../src/ingest.ts'
+import { ACC_INGEST_MARKER, INGEST_DEFAULT_MIN_CHARS, INGEST_TEXT_DEFAULT_MIN_CHARS } from '../src/ingest.ts'
 import { externalizeToolText } from '../src/ingest-host.ts'
 import { resolveConfig } from '../src/config.ts'
 import { compressContext, freshManifest, runtimeOf, takeSnapshot } from '../src/runtime.ts'
@@ -167,5 +167,36 @@ describe('later compaction preserves an already-ingested pointer', () => {
     const toolMessages = session.deriveMessages().filter(message => message.role === 'tool')
     expect(toolMessages.some(message => resultText(message).startsWith(ACC_INGEST_MARKER))).toBe(true)
     expect(readArchivedTool(externalized.archiveId, store)?.text).toBe(rawJson)
+  })
+})
+
+describe('host ingest externalization thresholds', () => {
+  it('uses the conservative text threshold by default and honors configured thresholds', () => {
+    const { db } = tempDb()
+    process.env.ACC_TOMBSTONE_DB = db
+    const store = openTombstoneStore(db)
+    const jsonResult = externalizeToolText(store, {
+      sessionId: 'threshold-json', tool: 'dump_jobs', callId: 't-json',
+      raw: rawJson, minChars: INGEST_DEFAULT_MIN_CHARS, textMinChars: INGEST_TEXT_DEFAULT_MIN_CHARS,
+    })
+    expect(jsonResult).not.toBeNull()
+    const mediumText = Array.from({ length: 400 }, (_, index) => `line ${index + 1} INFO ordinary output ${'payload '.repeat(5)}`).join('\n')
+    expect(mediumText.length).toBeGreaterThan(INGEST_DEFAULT_MIN_CHARS)
+    expect(mediumText.length).toBeLessThan(INGEST_TEXT_DEFAULT_MIN_CHARS)
+    expect(externalizeToolText(store, {
+      sessionId: 'threshold-text-default', tool: 'pwsh', callId: 't-text-1',
+      raw: mediumText, minChars: INGEST_DEFAULT_MIN_CHARS, textMinChars: INGEST_TEXT_DEFAULT_MIN_CHARS,
+    })).toBeNull()
+    expect(externalizeToolText(store, {
+      sessionId: 'threshold-text-custom', tool: 'pwsh', callId: 't-text-2',
+      raw: mediumText, minChars: INGEST_DEFAULT_MIN_CHARS, textMinChars: INGEST_DEFAULT_MIN_CHARS,
+    })).not.toBeNull()
+    expect(externalizeToolText(store, {
+      sessionId: 'threshold-json-blocked', tool: 'dump_jobs', callId: 't-json-2',
+      raw: rawJson, minChars: rawJson.length + 1, textMinChars: INGEST_TEXT_DEFAULT_MIN_CHARS,
+    })).toBeNull()
+    const rows = store.db.prepare('SELECT id, reason FROM ledger ORDER BY id').all() as Array<Record<string, unknown>>
+    expect(rows).toHaveLength(2)
+    expect(rows.every(row => row.reason === 'acc-ingest')).toBe(true)
   })
 })

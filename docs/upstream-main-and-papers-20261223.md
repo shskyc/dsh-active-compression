@@ -113,3 +113,9 @@ Context-Folding、CompactionRL、RECAP、SUPO、AgentFold、CAT、ReSum、InftyT
 - 缓存租买在线调度若要在本地实现，需要真实 provider 写/读价倍率、TTL、路由粘性与累计租金账本；当前只采纳“不要默认静态预测”的结论，不伪称已实现 LazySweep。
 - ARC/DTOC 类召回的实际调用率、取回后任务收益及磁盘/隐私成本，需要在真实负载测量。
 - 本 fork 与作者 v0.6.0 的精确 tokenizer、定价、锯齿波基线和原生归档仍为两套实现；没有把未验证的合并称为已完成。
+
+## 7. 0.9.2：ingestExternalize 负结果复盘与类型门槛
+
+- P2 沙箱真实模型 A/B（公开合成 fixture，每组 1 次探索性样本）：49.7k 字符大 JSON 外置（ON）比直接进入上下文（OFF）净省 65,036 tokens / 15,394ms，因为 OFF 原文膨胀触发 forced strong 压缩；16.7k 搜索输出 ON 净增 16,163 tokens / 2,050ms；40.8k 长日志 ON 净增 12,298 tokens / 14,448ms。ON 侧 `read_archived_tool` 调用 2/2/4 次并把上下文带入额外模型轮次，OFF 侧为 2 次主请求直接回答。
+- 解析缺陷：DSH grep 的 `Found N matches` + 文件标题 + `Line N: body` 格式未被旧 `summarizeSearch` 识别而退化为 text-evidence；日志时间戳 `HH:MM:SS` 行被旧 `file:line:body` 正则误判为搜索命中，摘要丢失关键行。
+- 0.9.2 修复：搜索解析支持 grep 格式并排除时间戳伪命中；新增 `ingestMinChars`（默认 8192 字符，JSON/结构化及全局下限）与 `ingestTextMinChars`（默认 49152 字符，搜索大纲/普通文本），设置页可调；恢复指针提示优先聚焦 query/小 slice；安全边界、默认关闭与无额外模型调用不变。结论为小样本探索性，不宣称统计显著或净省钱。

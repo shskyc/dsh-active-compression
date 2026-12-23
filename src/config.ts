@@ -13,6 +13,7 @@ import {
   type AccParams,
   type TokenUnit,
 } from './plan.ts'
+import { INGEST_DEFAULT_MIN_CHARS, INGEST_TEXT_DEFAULT_MIN_CHARS } from './ingest.ts'
 
 /** Deployment configuration of the ACC compaction plugin; every field has a default. */
 export interface Config {
@@ -24,6 +25,10 @@ export interface Config {
   workLedger?: boolean
   /** Opt-in: externalize a new oversized tool result before it enters context, with a recoverable archive id. Never rewrites an old prefix. */
   ingestExternalize?: boolean
+  /** Minimum chars for structured JSON output to be externalized at ingest time. */
+  ingestMinChars?: number
+  /** Minimum chars for search-outline/plain-text output to be externalized at ingest time. */
+  ingestTextMinChars?: number
   /** Opt-in background handoff draft from the exact captured request prefix; memory only, never auto-applied. */
   warmHandoff?: boolean
   /** Opt-in stable references for original image attachments folded into a summary; no image bytes copied. */
@@ -102,6 +107,8 @@ export const Config = z.object({
   losslessToolArchive: z.boolean().default(true).volatile(),
   workLedger: z.boolean().default(true).volatile(),
   ingestExternalize: z.boolean().default(false).volatile(),
+  ingestMinChars: z.number().step(1).min(1).volatile(),
+  ingestTextMinChars: z.number().step(1).min(1).volatile(),
   warmHandoff: z.boolean().default(false).volatile(),
   mediaArchive: z.boolean().default(false).volatile(),
   freshShadow: z.boolean().default(false).volatile(),
@@ -141,6 +148,8 @@ export interface ResolvedConfig {
   readonly losslessToolArchive: boolean
   readonly workLedger: boolean
   readonly ingestExternalize: boolean
+  readonly ingestMinChars: number
+  readonly ingestTextMinChars: number
   readonly warmHandoff: boolean
   readonly mediaArchive: boolean
   readonly freshShadow: boolean
@@ -215,6 +224,8 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     losslessToolArchive: config.losslessToolArchive ?? true,
     workLedger: config.workLedger ?? true,
     ingestExternalize: config.ingestExternalize ?? false,
+    ingestMinChars: config.ingestMinChars ?? INGEST_DEFAULT_MIN_CHARS,
+    ingestTextMinChars: config.ingestTextMinChars ?? INGEST_TEXT_DEFAULT_MIN_CHARS,
     warmHandoff: config.warmHandoff ?? false,
     mediaArchive: config.mediaArchive ?? false,
     freshShadow: config.freshShadow ?? false,

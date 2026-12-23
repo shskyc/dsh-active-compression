@@ -5,6 +5,7 @@
  */
 
 import { ACC_DEFAULT_PARAMS, ACC_DEFAULT_PERCENT_PARAMS, ACC_IMAGE_DEFAULTS, type AccParams, type TokenUnit } from '../plan.ts'
+import { INGEST_DEFAULT_MIN_CHARS, INGEST_TEXT_DEFAULT_MIN_CHARS } from '../ingest.ts'
 import type { AccCompactionLocaleKey } from './locales.ts'
 
 /** 设置页可编辑的部署配置字段。 */
@@ -13,6 +14,8 @@ export type AccConfigField =
   | 'losslessToolArchive'
   | 'workLedger'
   | 'ingestExternalize'
+  | 'ingestMinChars'
+  | 'ingestTextMinChars'
   | 'warmHandoff'
   | 'mediaArchive'
   | 'thinkingMode'
@@ -149,6 +152,20 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
         hintKey: 'fieldIngestExternalizeHint',
         trueLabelKey: 'choiceFeatureOn',
         falseLabelKey: 'choiceFeatureOff',
+      },
+      {
+        field: 'ingestMinChars',
+        kind: 'number',
+        defaults: { percent: INGEST_DEFAULT_MIN_CHARS, fixed: INGEST_DEFAULT_MIN_CHARS },
+        labelKey: 'fieldIngestMinCharsLabel',
+        hintKey: 'fieldIngestMinCharsHint',
+      },
+      {
+        field: 'ingestTextMinChars',
+        kind: 'number',
+        defaults: { percent: INGEST_TEXT_DEFAULT_MIN_CHARS, fixed: INGEST_TEXT_DEFAULT_MIN_CHARS },
+        labelKey: 'fieldIngestTextMinCharsLabel',
+        hintKey: 'fieldIngestTextMinCharsHint',
       },
       {
         field: 'warmHandoff',

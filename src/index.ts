@@ -212,6 +212,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         tool: exec.name,
         callId: String(exec.callId),
         raw: only.text,
+        minChars: current.ingestMinChars,
+        textMinChars: current.ingestTextMinChars,
       })
       if (externalized === null) return decision
       return { ...decision, content: [{ type: 'text' as const, text: externalized.pointer }] }

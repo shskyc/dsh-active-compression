@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Config, liveConfigReader, paramsFor, resolveConfig } from '../src/config.ts'
+import { INGEST_DEFAULT_MIN_CHARS, INGEST_TEXT_DEFAULT_MIN_CHARS } from '../src/ingest.ts'
 import {
   ACC_DEFAULT_PARAMS,
   ACC_DEFAULT_PERCENT_PARAMS,
@@ -145,7 +146,7 @@ function plainValues(config: Record<string, unknown>): Record<string, unknown> {
 describe('configuration', () => {
   it('marks every field volatile so the settings form can project it', () => {
     const dict = (Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict
-    expect(Object.keys(dict)).toHaveLength(33)
+    expect(Object.keys(dict)).toHaveLength(35)
     expect(Object.entries(dict).filter(([, node]) => node.meta?.volatile !== true)).toEqual([])
   })
 
@@ -155,6 +156,8 @@ describe('configuration', () => {
       losslessToolArchive: true,
       workLedger: true,
       ingestExternalize: false,
+      ingestMinChars: undefined,
+      ingestTextMinChars: undefined,
       warmHandoff: false,
       mediaArchive: false,
       freshShadow: false,
@@ -192,6 +195,8 @@ describe('configuration', () => {
   it('resolves built-in token values with percent units by default', () => {
     expect(resolveConfig({})).toMatchObject({
       overrideOfficialDock: true,
+      ingestMinChars: INGEST_DEFAULT_MIN_CHARS,
+      ingestTextMinChars: INGEST_TEXT_DEFAULT_MIN_CHARS,
       lines: { l1: 25, l2: 50, l3: 80 },
       l1Unit: 'percent',
       l2Unit: 'percent',
