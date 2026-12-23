@@ -150,6 +150,12 @@ ACC 0.7 在 normal/strong 摘要之外增加无损工具归档；0.7.1 起已彻
 - **归档结构索引与来源检索**：`search_archived_tools(query, maxResults?)` 仅在当前会话的保留归档上检索；归档原文按 Markdown 标题栈、代码围栏、逻辑行和超长行范围切成 ≤4,096 字符块，保存工具/来源行区间/heading/kind。独立 SQLite FTS 表使用词干 BM25 + trigram BM25 RRF 融合，短查询或不支持时回退子串扫描；返回匹配块、分数、来源定位及 `read_archived_tool(id,startLine,maxLines)` 参数。它不返回未框选原文、不扩为跨会话搜索；精确全文/切片仍由既有只读工具提供。
 - 两个开关均在设置页“压缩预算”顶部并在 Host 热生效。默认仅启用确定性工作账本；摄取外置是有损于当前视图但可无损恢复的 opt-in 实验，不等同自动小刀；未引入自动前缀清扫或 Fresh 实际替换。
 
+### 0.9.0：缓存感知后台 handoff 草稿与折叠图像引用恢复
+
+- **后台温缓存 handoff 草稿（`warmHandoff`，实验性，默认关闭）**：通过宿主 `llm/stream` 只读捕获真实主循环请求（不修改、不消费其流）；仅在正常回合结束且快照已进入 L2 压力带、上次捕获路由与用量锚点一致时，最多单飞一次后台请求。该请求复用原请求的 provider/model/reasoning/system/tools/toolHistory/temperature/sessionId 与完整消息前缀，只在末尾追加最终 assistant 回复和一条明确的纯文本 handoff 指令，使用独立取消信号与显式 `acc-warm-handoff` purpose。成功且 `finish=stop`、无工具调用才把候选保存在内存（TTL 10 分钟）；错误/中止/工具调用/非 stop/路由变化/关闭开关均丢弃。后台调用会产生额外输入与输出费用，不保证 provider 实际命中缓存，也不写会话事件或自动压缩。`context_status` 仅显示候选可用性与元数据，不注入正文；模型必须显式调用 `compress_context({usePrepared:true,keep:[...]})` 才提交。runtime 只允许 normal 方法、同路由、未过期且草稿 `baseSeq` 覆盖全部选中块；strong/forced 或覆盖不足直接拒绝，普通显式 `summary` 流程不变。任何成功压缩都会让旧候选失效。
+- **折叠图像稳定引用（`mediaArchive`，实验性，默认关闭）**：折叠含图片的消息前，仅把 DSH 不可变 `ImageAttachmentRef` 与尺寸/字节/来源 seq 元数据写入同账本独立 `acc_archived_images` 表，按会话幂等去重，不复制或改写原图字节。摘要末尾附宿主生成的 `Archived images` 索引（最多直接列 12 张，其余披露数量，文件名清洗控制字符）；新增只读 `read_archived_image(id)` 按当前会话返回元数据并重新渲染原图 attachment，工具说明和文本明确图像是不可信历史数据。旧附件引用仍由 DSH attachment store 持久化；不跨会话读取、不转写 OCR、不把原图改成文字摘要。
+- 两项均可在设置页“压缩预算”顶部热切换，默认关闭。0.8.0 原有工作账本仍默认开启；没有引入自动清扫、额外默认模型调用、学习式压缩器或第三方代码。真实费用收益、provider 命中率与图像召回后的任务收益仍需实测。
+
 ## 第三方代码与版权声明
 
 本项目包含基于以下 MIT 许可开源项目独立改写的部分，完整许可证原文见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)：

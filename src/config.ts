@@ -24,6 +24,10 @@ export interface Config {
   workLedger?: boolean
   /** Opt-in: externalize a new oversized tool result before it enters context, with a recoverable archive id. Never rewrites an old prefix. */
   ingestExternalize?: boolean
+  /** Opt-in background handoff draft from the exact captured request prefix; memory only, never auto-applied. */
+  warmHandoff?: boolean
+  /** Opt-in stable references for original image attachments folded into a summary; no image bytes copied. */
+  mediaArchive?: boolean
   /** 只读的 Fresh 工具结果影子评估；默认关闭，绝不改写表面。 */
   freshShadow?: boolean
   /**
@@ -98,6 +102,8 @@ export const Config = z.object({
   losslessToolArchive: z.boolean().default(true).volatile(),
   workLedger: z.boolean().default(true).volatile(),
   ingestExternalize: z.boolean().default(false).volatile(),
+  warmHandoff: z.boolean().default(false).volatile(),
+  mediaArchive: z.boolean().default(false).volatile(),
   freshShadow: z.boolean().default(false).volatile(),
   thinkingMode: z.union([z.const('independent'), z.const('with-tools')]).default('independent').volatile(),
   // 设置页的数字字段一律不设 schema 默认值：空值才能显示默认值提示，内置值由 resolveConfig 填充。
@@ -135,6 +141,8 @@ export interface ResolvedConfig {
   readonly losslessToolArchive: boolean
   readonly workLedger: boolean
   readonly ingestExternalize: boolean
+  readonly warmHandoff: boolean
+  readonly mediaArchive: boolean
   readonly freshShadow: boolean
   readonly thinkingMode: 'independent' | 'with-tools'
   readonly lines: Readonly<Pick<AccParams, 'l1' | 'l2' | 'l3'>>
@@ -207,6 +215,8 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     losslessToolArchive: config.losslessToolArchive ?? true,
     workLedger: config.workLedger ?? true,
     ingestExternalize: config.ingestExternalize ?? false,
+    warmHandoff: config.warmHandoff ?? false,
+    mediaArchive: config.mediaArchive ?? false,
     freshShadow: config.freshShadow ?? false,
     thinkingMode: config.thinkingMode ?? 'independent',
     lines: Object.freeze(lines),

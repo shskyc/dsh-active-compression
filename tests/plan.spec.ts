@@ -145,7 +145,7 @@ function plainValues(config: Record<string, unknown>): Record<string, unknown> {
 describe('configuration', () => {
   it('marks every field volatile so the settings form can project it', () => {
     const dict = (Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict
-    expect(Object.keys(dict)).toHaveLength(31)
+    expect(Object.keys(dict)).toHaveLength(33)
     expect(Object.entries(dict).filter(([, node]) => node.meta?.volatile !== true)).toEqual([])
   })
 
@@ -155,6 +155,8 @@ describe('configuration', () => {
       losslessToolArchive: true,
       workLedger: true,
       ingestExternalize: false,
+      warmHandoff: false,
+      mediaArchive: false,
       freshShadow: false,
       thinkingMode: 'independent',
       l1: undefined,

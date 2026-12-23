@@ -13,6 +13,8 @@ export type AccConfigField =
   | 'losslessToolArchive'
   | 'workLedger'
   | 'ingestExternalize'
+  | 'warmHandoff'
+  | 'mediaArchive'
   | 'thinkingMode'
   | 'l1'
   | 'l1Unit'
@@ -145,6 +147,22 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
         kind: 'boolean',
         labelKey: 'fieldIngestExternalizeLabel',
         hintKey: 'fieldIngestExternalizeHint',
+        trueLabelKey: 'choiceFeatureOn',
+        falseLabelKey: 'choiceFeatureOff',
+      },
+      {
+        field: 'warmHandoff',
+        kind: 'boolean',
+        labelKey: 'fieldWarmHandoffLabel',
+        hintKey: 'fieldWarmHandoffHint',
+        trueLabelKey: 'choiceFeatureOn',
+        falseLabelKey: 'choiceFeatureOff',
+      },
+      {
+        field: 'mediaArchive',
+        kind: 'boolean',
+        labelKey: 'fieldMediaArchiveLabel',
+        hintKey: 'fieldMediaArchiveHint',
         trueLabelKey: 'choiceFeatureOn',
         falseLabelKey: 'choiceFeatureOff',
       },

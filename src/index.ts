@@ -34,6 +34,7 @@ import {
 } from './runtime.ts'
 import { createAccTools } from './tools.ts'
 import { observeFreshShadow } from './fresh-shadow.ts'
+import { WarmHandoffManager } from './warm-handoff.ts'
 import { externalizeToolText } from './ingest-host.ts'
 import { openTombstoneStore } from './tombstone.ts'
 
@@ -121,7 +122,24 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const toolDeps = {
     fold,
     get config() { return readResolved() },
+    warm: undefined as WarmHandoffManager | undefined,
   }
+  let llmService: Context['llm'] | undefined
+  ctx.inject(['llm'], (child) => { llmService = child.llm })
+  const warm = new WarmHandoffManager({
+    stream: (options) => {
+      if (llmService === undefined) throw new Error('LLM service is not available for warm handoff')
+      return llmService.stream(options)
+    },
+    warn: message => ctx.logger.warn(message),
+  })
+  warm.setEnabled(resolved.warmHandoff)
+  toolDeps.warm = warm
+  ctx.effect(() => () => { warm.dispose() }, 'active-compression: warm-handoff')
+  ctx.on('llm/stream', (options, next) => {
+    warm.setEnabled(readResolved().warmHandoff)
+    return warm.observe(options, next)
+  })
   const accTools = createAccTools(toolDeps)
   const agentTools = new AgentToolRegistry()
   for (const tool of accTools) agentTools.register(tool)
@@ -158,12 +176,22 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const agent = ctx.agents.get(session.header.id)
     if (agent !== undefined) syncAgentTools(agent)
     if (!ownsSession(session)) return
-    observeFreshShadow(session, event, readResolved().freshShadow)
+    const current = readResolved()
+    warm.setEnabled(current.warmHandoff)
+    observeFreshShadow(session, event, current.freshShadow)
     if (event.type === 'assistant/message') runtimeOf(session).anchor = anchorOf(event, session)
+    if (event.type === 'turn/end' && current.warmHandoff && agent !== undefined && isAccEligible(ctx, agent) && !isDisabled(session)) {
+      const runtime = runtimeOf(session)
+      const anchor = runtime.anchor
+      if (anchor !== null) {
+        const snapshot = takeSnapshot(session, fold.stateOf(session), current, anchor, { provider: anchor.provider, model: anchor.model })
+        void warm.maybeStart(session, snapshot, anchor)
+      }
+    }
   })
 
   const ingestControlTools = new Set([
-    'context_status', 'compress_context', 'read_archived_tool', 'search_archived_tools',
+    'context_status', 'compress_context', 'read_archived_tool', 'search_archived_tools', 'read_archived_image',
     'memory_search', 'memory_read_scene', 'conversation_search', 'skill',
   ])
   // 摄取时外置发生在工具刚返回、结果尚未落盘进入模型之前；只改这次新结果，不触碰旧前缀。

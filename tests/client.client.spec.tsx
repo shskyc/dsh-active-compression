@@ -525,12 +525,14 @@ describe('active-compression client settings & stats section', () => {
     renderSection(ctx, injected)
 
     await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
-    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(21)
+    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(23)
     const fields = Array.from(document.querySelectorAll('[data-acc-field]'))
     expect(fields[0]?.getAttribute('data-acc-field')).toBe('overrideOfficialDock')
     expect(fields[1]?.getAttribute('data-acc-field')).toBe('thinkingMode')
     expect(screen.getByText('Deterministic work ledger')).toBeTruthy()
     expect(screen.getByText('Ingest-time result externalization (experimental)')).toBeTruthy()
+    expect(screen.getByText('Background warm handoff draft (experimental)')).toBeTruthy()
+    expect(screen.getByText('Archive folded image references')).toBeTruthy()
     expect(document.querySelector('[data-acc-field="l3"] button[aria-label="L3 cap"]')).toBeTruthy()
 
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement

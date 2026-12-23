@@ -23,6 +23,8 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
  * - `ACC_ARCHIVE_FAILED` — 无损工具结果归档写入失败，本次压缩未提交。
  * - `ACC_ARCHIVE_NOT_FOUND` — 请求的归档 id 不属于当前会话或已不可读。
  * - `ACC_INVALID_ARGUMENT` — 只读归档检索的查询或行范围参数无效。
+ * - `ACC_PREPARED_HANDOFF_UNAVAILABLE` — usePrepared 没有可用草稿，或草稿路由/方法/覆盖范围已不适用。
+ * - `ACC_MEDIA_ARCHIVE_FAILED` — 折叠前保存图像引用索引失败，本次压缩未提交。
  */
 export const ACC_ERROR_CODES = [
   'ACC_COMPOSITION_INVALID',
@@ -40,6 +42,8 @@ export const ACC_ERROR_CODES = [
   'ACC_ARCHIVE_FAILED',
   'ACC_ARCHIVE_NOT_FOUND',
   'ACC_INVALID_ARGUMENT',
+  'ACC_PREPARED_HANDOFF_UNAVAILABLE',
+  'ACC_MEDIA_ARCHIVE_FAILED',
 ] as const
 
 /** {@link AccCompactionError} 的失败码集合。 */

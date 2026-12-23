@@ -29,6 +29,7 @@ import { blockId, planWrites } from './surface-writes.ts'
 import { archiveToolText, openTombstoneStore } from './tombstone.ts'
 import { buildWorkLedger } from './work-ledger.ts'
 import { isAccExternalizedText } from './ingest.ts'
+import { archiveImageRefs, collectFoldedImageRefs, renderArchivedImages } from './media-archive.ts'
 
 /** 连续多少个强制 step 失败后放弃强制、交给原生兜底。 */
 export const ACC_MAX_FORCED_FAILURES = 3
@@ -268,7 +269,13 @@ export function compressContext(
   keep: readonly string[],
   summary: string,
   forced: boolean,
-  options: { archive?: boolean; workLedger?: boolean } = {},
+  options: {
+    archive?: boolean
+    workLedger?: boolean
+    mediaArchive?: boolean
+    /** 后台 warm draft 的覆盖上界；显式提供时才允许 usePrepared 路径。 */
+    preparedHandoff?: { baseSeq: number }
+  } = {},
 ): string {
   const { params, view } = snapshot
   const manifest = runtime.manifest
@@ -318,6 +325,20 @@ export function compressContext(
   const compressed = manifest.blocks.filter(block => !keptNumbers.has(block.number))
   const compressedTokens = compressed.reduce((sum, block) => sum + block.tokens, 0)
   const method = forced ? 'strong' : snapshot.plan.method
+  if (options.preparedHandoff !== undefined) {
+    if (method !== 'normal') {
+      throw new AccCompactionError(
+        'Prepared handoff is only valid for normal compression; for strong/forced compression write a fresh summary covering the whole zone.',
+        'ACC_PREPARED_HANDOFF_UNAVAILABLE',
+      )
+    }
+    if (compressed.some(block => block.ref.seq > options.preparedHandoff!.baseSeq)) {
+      throw new AccCompactionError(
+        'Prepared handoff is stale: it does not cover every selected block. Call context_status for fresh candidates or write a new summary.',
+        'ACC_PREPARED_HANDOFF_UNAVAILABLE',
+      )
+    }
+  }
   // 强压缩允许纯重置：冻结区与旧摘要并入新摘要，清单内没有要压的块也能提交。
   const merged = method === 'strong' ? view.zoneTokens : 0
   const budget = computeSummaryBudget(compressedTokens, merged, params)
@@ -349,8 +370,22 @@ export function compressContext(
     }
     ledger = buildWorkLedger(session.snapshotEvents(), foldedSeqs)
   }
-  // 模型摘要受原预算约束；账本是独立有界的宿主证据区，完整计入写入后的摘要 token。
-  const body = ledger === null ? modelBody : `${modelBody}\n\n${ledger}`
+  let archivedImages: ReturnType<typeof archiveImageRefs> = []
+  if (options.mediaArchive === true) {
+    try {
+      const imageRefs = collectFoldedImageRefs(view, new Set(compressed.map(block => blockId(block.ref.seq, block.ref.part))), method === 'strong')
+      if (imageRefs.length > 0) archivedImages = archiveImageRefs(openTombstoneStore().db, session.header.id, imageRefs)
+    } catch (error: unknown) {
+      throw new AccCompactionError(
+        `acc: could not archive image references before compression; nothing was folded: ${error instanceof Error ? error.message : String(error)}`,
+        'ACC_MEDIA_ARCHIVE_FAILED',
+        { cause: error },
+      )
+    }
+  }
+  const imageLedger = renderArchivedImages(archivedImages)
+  // 模型摘要受原预算约束；账本/图像索引是独立有界的宿主证据区，完整计入写入后的摘要 token。
+  const body = [modelBody, ledger ?? '', imageLedger].filter(section => section !== '').join('\n\n')
   let toolStubTexts: ReadonlyMap<number, string> | undefined
   let archiveBatch: ReturnType<typeof archiveTargetTools> | undefined
   if (options.archive === true) {
@@ -428,6 +463,7 @@ export function compressContext(
     tier: afterTier,
     countedAsSuccess,
     ...(ledger === null ? {} : { workLedger: { included: true, chars: ledger.length } }),
+    ...(archivedImages.length === 0 ? {} : { archivedImages: { count: archivedImages.length } }),
     ...(!countedAsSuccess && snapshot.plan.tier === 'L2'
       ? { warning: `compressed ${reclaimedTokens} tokens is under minCompress ${params.minCompress}; allowed with warning at L2 tier.` }
       : {}),

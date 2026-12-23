@@ -15,7 +15,7 @@ export const FRESH_SHADOW_ABSOLUTE_CAP = 3_072
 export const FRESH_SHADOW_RATIO_CAP = 0.375
 
 const CONTROL_TOOLS: ReadonlySet<string> = new Set([
-  'context_status', 'compress_context', 'read_archived_tool', 'search_archived_tools', 'memory_search', 'memory_read_scene',
+  'context_status', 'compress_context', 'read_archived_tool', 'search_archived_tools', 'read_archived_image', 'memory_search', 'memory_read_scene',
   'conversation_search', 'skill',
 ])
 

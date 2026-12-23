@@ -13,6 +13,7 @@ ACC contains independently adapted policy code and data-format compatibility bas
 
 - **dsh-context-compression-improved** — Copyright (c) 2026 WilliamShi666 (original selector) and fork additions by drscrewdriver; MIT. Its fresh tool-result reducer taxonomy and read-only shadow evaluation approach informed this fork's research notes and default-off Fresh shadow. No CCI code or tokenizer assets are bundled.
 - **dsh-prime-memory** — Copyright (c) 2026 drscrewdriver; MIT. Studied only as an orthogonal long-term-memory system; no code is included.
+- **Warm-cache / multimodal research** — The opt-in 0.9.0 warm-handoff and image-reference features are independent implementations informed by the published ideas of pi-prefix-cache-compaction, hermes-warm-compaction, pi-kvc, pi-context-logbook and context-attachment-manager. Their code is not copied or bundled; the survey report records each project and license.
 
 ## context-tomb-stone
 

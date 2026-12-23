@@ -1,6 +1,6 @@
 # 作者 main 变更与上下文压缩论文研究记录（2026-12-23）
 
-> 适用版本：本地 fork `0.7.1` 的历史决策及 `0.8.0` 的三项落地。
+> 适用版本：本地 fork `0.7.1` 的历史决策、`0.8.0` 的三项落地及 `0.9.0` 的中期研究能力。
 > 上游：`a1398394385/dsh-active-compression`，本次核对 `origin/main` = `fafe2e04f54436d476afbd736036f11b33bcc852`（v0.6.0 线）。
 > 论文：作者文档 `agent-context-compaction-landscape.md` 末尾列出的 21 篇 arXiv 论文；官方 arXiv API 元数据与 PDF 均成功获取（21/21），PDF/提取文本保存在本地临时研究目录，不随 npm 包分发。
 
@@ -98,7 +98,14 @@ Context-Folding、CompactionRL、RECAP、SUPO、AgentFold、CAT、ReSum、InftyT
 2. **摄取时无损外置**（`src/ingest.ts`、`ingest-host.ts`，`ingestExternalize` 默认关）：仅新返回的大单个文本结果，归档原文后以确定性结构摘要+稳定归档指针替换当前视图；不改旧前缀，已有指针绝不二次归档或改写；失败回退原文。
 3. **归档索引与来源检索**：同账本内独立 chunks/word FTS/trigram FTS/RRF 增量索引，支持旧归档补建、当前会话隔离、Markdown 标题与行范围来源；新增只读 `search_archived_tools`，精确读取仍走 `read_archived_tool`。
 
-仍未采用：额外学习式压缩器/query-aware模型、自动前缀遮蔽调度、后台并行摘要、warm-cache 主动预热（当前未见 DSH 暴露所需 raw request 回放 seam）。它们保留在外部调研报告中作为后续候选，不宣称已实现。
+0.8.0 当时仍未采用：额外学习式压缩器/query-aware模型、自动前缀遮蔽调度、后台并行摘要、warm-cache 主动预热。后续 0.9.0 对其中两项做了有边界的实现（见下）；自动遮蔽与学习式压缩仍未采用。
+
+### 5.1 0.9.0 中期研究落地
+
+- **DSH 真实接口证据**：`dsh-llm` 的 `llm/stream` waterfall 可只读观察深冻结的主循环请求，`ctx.llm.stream(options)` 可发起带独立 purpose/signal 的手写请求；主循环通过 preparedCall.stream 仍经过该 waterfall。`dsh-attachment` 的 ImageAttachmentRef 是不可变可序列化引用，工具 output.render 可返回 `ContentBlock[]`（含 image），因此可实现原图重看而不复制字节。DSH 已自带图片持久化与 offload，ACC 不重复实现像素存储/OCR。
+- **后台 warm handoff**（`src/warm-handoff.ts`，默认关）：捕获真实主请求→L2 turn/end 单飞后台草稿→内存候选→`context_status` 仅披露可用性→`compress_context usePrepared:true` 显式提交；精确前缀复用、路由/TTL/方法/覆盖边界校验与失败丢弃均有单元及真实 agent-loop 集成测试。费用提示：后台调用同样消耗输入/输出 token；当前没有 provider 前缀命中/金额保证，也没有跨重启草稿。
+- **多模态稳定引用**（`src/media-archive.ts` + `read_archived_image`，默认关）：折叠前保存不可变附件引用，摘要附宿主索引，按需返回原图。无自定义图片副本、无跨会话、无后台视觉模型调用；模型是否有效重新查看图片需真实任务评估。
+- **未落地**：后台并行摘要/notes 双写与异步预提交未实现（warm draft 已覆盖“提前生成、显式提交”，但不做后台笔记共识）；自动 Epoch 遮蔽仍因前缀成本/安全边界不默认启用；学习式压缩器与托管第三方代理不采用。
 
 ## 6. 仍需验证
 
