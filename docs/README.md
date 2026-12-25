@@ -8,7 +8,7 @@
 ## 1. 当前分支定位与代码基线
 
 - **仓库**：`D:\gitclone\dsh-active-compression`（fork 自上游 `https://github.com/a1398394385/dsh-active-compression`）。
-- **分支**：`feat/lossless-archive-microcut`；文档编写时的提交 HEAD 为 **`8af602c`**（`docs(acc): clarify all-or-nothing stale manifest refresh and clean build order`）。
+- **分支**：`feat/lossless-archive-microcut`；本文档集的代码基线提交为 **`8af602c`**（`docs(acc): clarify all-or-nothing stale manifest refresh and clean build order`），本文档集自身以 **`4fbca0b`**（`docs(acc): add comprehensive local-branch documentation set`，2026-12-26）提交。**当前分支 HEAD 为 `4fbca0b`**，它相对 `8af602c` 仅新增/调整文档，`src/` 与 `package.json` 完全未变，故文档中的代码行号与实现细节仍以该代码基线为准。
 - **谱系**：本分支自上游 **`v0.5.3`（`01a5d56`）** 分叉，**从未 merge** 上游 `v0.7.0`、`v0.8.0`、`v0.8.1` 提交；吸收上游特性（如 PR #3 启发的缓存/锚点统计、PR #4 启发的提示/残桩治理、v0.8.1 五项小机制）均为本地独立实现或适配移植，并在若干核心点上与上游有意分化：
   - **删除**了自动小刀（`microCut`），只保留模型主动 `normal` / `strong`（含 `forced`）压缩，外加对历史 `micro` 记录的只读 schema 兼容；
   - **`strong` 压当前全部非 `keep` 候选块**（上游 `strong` 只压当轮 `manifest.blocks` 单页）；
@@ -32,7 +32,7 @@
 | [**04 · 可选实验特性、多模态与只读 Fresh 影子**](./04-experimental-and-multimodal.md) | `warmHandoff`（捕获、L2/L3 `turn/end` 单飞触发、请求构造与 `maxTokens` 公式、TTL 10 分钟、接受条件、`usePrepared:true` 校验与消费/丢弃矩阵、额外费用风险）；`mediaArchive`（`acc_archived_images` DDL、摘要索引、`read_archived_image`）；`imageCompression` 请求图片目标预算钳制（只收紧不放宽、不热生效）；`freshShadow` 只读影子（2 个 reducer、阈值与诊断输出） | 想开启/排查 warm 草稿、原图重看、图片变体大小或 Fresh 影子时读 |
 | [**05 · 模型工具契约、提示词注入与安全护栏**](./05-tools-prompt-and-guards.md) | 5 个工具精确参数/默认值/返回 JSON/错误码；`AgentToolRegistry` 按 Agent 挂载与 `isAccEligible`；常驻系统提示 `acc:context-budget`（order 8900、落盘去重、不被 ACC 折叠）全文 6 部分精解；pre-step 提示注入与 `hint.ts` 固定文案（L1 不自动发提示、`renderEphemeral` 也持久落盘）；guard 与 `runCompress` 并发/强制护栏（模型只看到 reason 文本）；接管/释放/卸载边界；**19 个 `ACC_ERROR_CODES` 全表**与非 ACC 错误形态 | 写测试、排查模型调工具报错、理解提示词和护栏约束时读 |
 | [**06 · 客户端挂件、工具卡、设置页与 Remote**](./06-client-ui-and-remote.md) | 浏览器入口与 inject；`conversation.composer.dock` 挂件外观与 DOM 隐藏官方圆环机制、Hero/KPI（3 列，无小刀）、墓碑条、历史项字段、10 秒后台轮询与刷新缓存策略、Markdown 检查点状态卡；`/context-dock/api` 两个路由（只查元数据不读正文、loopback/Origin 信任检查）；`CompressToolCard` / `StatusToolCard`；设置页三种配置通道、5 组 25 行 + 8 单位字段对照表、Preset 卡；历史记录分页（10 条/页、筛选、重置/夹取规则）；Remote `overview` 与 `setPresetsAccEnabled` | 改 UI、挂件、设置页或 Remote 接口时读 |
-| [**07 · 与上游的关系、分支谱系、版本演进与研究决策依据**](./07-upstream-relation-and-history.md) | Git 分叉拓扑与 `v0.5.3` merge-base、两点 diff 阅读陷阱；版本同名（本地 `0.8.0` vs 上游 `v0.8.0`）与 PR #1/#3/#4 关系；本地与上游 `v0.8.1` 全维度机制对照；0.9.5 移植 5 项与不移植 4 类的原因；从分叉到 `0.9.5` + `8af602c` 逐版本提交哈希演进；**21 篇论文全表（含不在根目录 landscape 中的额外 6 篇）**与 LazySweep / Complexity Trap / ARC / DTOC / 0.9.2 负结果等决策依据；未提交 4 文件与已装 `0.9.5` 对应关系；完整第三方版权归属 | 想知道“为什么和作者的不一样、某个版本号对应哪个提交、论文依据是什么、版权归属谁”时读 |
+| [**07 · 与上游的关系、分支谱系、版本演进与研究决策依据**](./07-upstream-relation-and-history.md) | Git 分叉拓扑与 `v0.5.3` merge-base、两点 diff 阅读陷阱；版本同名（本地 `0.8.0` vs 上游 `v0.8.0`）与 PR #1/#3/#4 关系；本地与上游 `v0.8.1` 全维度机制对照；0.9.5 移植 5 项与不移植 4 类的原因；从分叉到 `0.9.5` + `8af602c` + `4fbca0b`（纯文档提交）逐版本提交哈希演进；**21 篇论文全表（含不在根目录 landscape 中的额外 6 篇）**与 LazySweep / Complexity Trap / ARC / DTOC / 0.9.2 负结果等决策依据；未提交 4 文件与已装 `0.9.5` 对应关系；完整第三方版权归属 | 想知道“为什么和作者的不一样、某个版本号对应哪个提交、论文依据是什么、版权归属谁”时读 |
 | [**08 · 构建、测试、打包、安装、回滚与排障手册**](./08-build-test-install-and-operations.md) | DSH 内置 Node/pnpm11 路径；`exports`/`files`/`dsh` 声明；`scripts/build.mjs` 5 阶段流水线（预拷 `generated`、rolldown、lightningcss、closure factory + styleBootstrap）与 clean checkout 先跑 `build.mjs` 的原因；tsconfig 结构与 Vitest 双 project（31 文件 244 项基线）；隔离干净目录打包流程；desktop 安装脚本与安装后 5 项验收；回滚步骤；**常见开发与运行排障大表**；账本只读运维与安全 | 要改代码、跑测试、打新包、安装、回滚或遇到异常现象时查 |
 
 ---

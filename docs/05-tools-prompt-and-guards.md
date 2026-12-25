@@ -63,7 +63,7 @@
   | `keep` | `string[]` | **是**（`required: true`） | 要逐字保留的 `bN` 短号数组（`keep: []` 表示不保留任何清单块）。兼容 `"12"` 和 `"b12"` |
   | `summary` | `string` | 否（参数类型可选；除 `usePrepared: true` 外业务上必填） | 模型写的三段式交接摘要正文（只覆盖未保留块，strong 还须承接旧摘要状态）。非空 trim |
   | `usePrepared` | `boolean` | 否（默认 falsy） | 为 `true` 时用后台预生成的 warm 草稿替代 `summary` 提交（`keep` 仍需传） |
-- **描述重点**（`COMPRESS_DESCRIPTION`）：明确写了 `Normal compression folds unkept listed blocks`（普通压缩折叠未保留的清单块）；声明“成功消耗清单，校验失败不改变任何东西（`Validation failure changes nothing`）”——这句对会话日志/surface 严格成立（所有校验和归档写库在 `appendPluginRecord` 前完成；例外是 SQLite 账本里可能已留下未引用的归档行，以及 warm 草稿在特定错误码下会被主动 discard，见 [04 分册](./04-experimental-and-multimodal.md#16-context_status-展示与-useprepared-true-提交全链路)）。
+- **描述重点**（`COMPRESS_DESCRIPTION`）：明确写了 `Normal compression folds unkept listed blocks`（普通压缩折叠未保留的清单块）；声明“成功消耗清单，校验失败不改变任何东西（`Validation failure changes nothing`）”——这句**只对步骤 1–17 的业务校验/预提交阶段失败以及 `runCompress` 前置检查失败，在会话日志/surface 层面严格成立**（这些失败都发生在 `appendPluginRecord` 之前；非会话层面的例外是 SQLite 账本里可能已留下未引用的归档行，以及 warm 草稿在特定错误码下会被主动 discard，见 [04 分册](./04-experimental-and-multimodal.md#16-context_status-展示与-useprepared-true-提交全链路)）。**步骤 18 提交阶段失败（`ACC_INVARIANT_VIOLATED`）不适用“日志零变化”**：若 `appendPluginRecord` 已提交声明 record 而随后的 `session.append` 抛错，声明会留在日志中并可能导致 `fold.broken`（见 [01 分册 §8.2](./01-architecture-and-compaction.md) 与本文件 §6 错误码表）；但任何失败路径都不会执行到 `manifest.consumed = true`，所以**失败不消费清单**始终成立。
 - **返回**：JSON 字符串（`output.schema = { type: 'string' }`），结构：
 
   ```json
@@ -122,7 +122,7 @@
 
 ### 2.2 提示词内容逐条精解
 
-`ACC_CONTEXT_BUDGET_PROMPT`（`src/prompt.ts:12-37`）是 ACC 行为策略的核心指令来源，分 6 个部分（英文原文嵌入系统提示）：
+`ACC_CONTEXT_BUDGET_PROMPT`（`src/prompt.ts:12-37`）是 ACC 行为策略的核心指令来源；按下方主题归为 **7 个部分**说明（对应源码中按空行分隔的 8 个正文段落：第 6 条合并了 `src/prompt.ts:33` 与 `src/prompt.ts:35` 相邻的“三段式摘要”段和“预算/提交可行性”段，英文原文嵌入系统提示）：
 
 1. **最高优先级（强制轮）**：L3 通知或宿主强制的 forced round 要求先完成压缩再干别的；强制轮自带清单并屏蔽除 `compress_context` 外的一切工具（包括 `context_status`）。自愿检查（voluntary checks）不得推迟强制压缩。
 2. **CHECKPOINT AND RECOVERY（压缩前强制落盘 Markdown 检查点）**：
@@ -176,8 +176,8 @@
 | `statusPointer(forced)` | `renderEphemeral`/`renderMilestone` 末尾 | 非 forced：`Compression manifest: call the context_status tool to list...`；forced：`Compression manifest: the context_status return above lists...`（注意强制轮里的这条短提示自己并不附清单，清单在同轮第二条 `renderStatus` 里送达，文案沿用了“above”指代）。 |
 
 `decideNotices` 在什么条件下发哪几条（强制轮/L3 2 条、L2 内部子线 1 条、L1 不发）已详列在 [01 分册 §9.2](./01-architecture-and-compaction.md#92-decidenotices-提示规则srcruntimets526-561)。这些持久提示在后续 `planWrites` 中的清理规则是：
-- `strong`：冻结区内直接进 `removed`（非 system 且 blocks 为空），冻结区外的进 `deferredHintIndices` 后因 `strong` 使 `canCleanWithoutBreakingPrefix` 恒 true **全部清掉**；
-- `normal`：冻结区内不清（冻结区不属于 normal 的 targets，旧 hint 若已在冻结区则保留）；**非冻结区的 hint** 进入 `canCleanWithoutBreakingPrefix` 检查——只有在“位于首个业务变更之前且中间夹保留正常业务节点”时才暂缓，其余本次即清。
+- `strong`：**全清所有旧 `acc-hint`**（冻结区内的因 `inFrozen` 为 true 且 `blocks` 为空直接进 `removed`；冻结区外的进 `deferredHintIndices` 后因 `strong` 使 `canCleanWithoutBreakingPrefix` 恒 true 也全部加入 `removed`）；
+- `normal`：旧摘要不清理，但 **`<= zoneEdge` 的冻结区旧 hint 同样会被清掉**（源码 `inFrozen = strong && index <= view.zoneEdge`，在 normal 下恒为 false，因此所有 hint 都先进入 `deferredHintIndices`；随后 `canCleanWithoutBreakingPrefix` 对 `candidateIndex <= view.zoneEdge` 直接返回 true，这些冻结区 hint 仍被加入 `removed`）。只有 `> zoneEdge` 的非冻结区 hint 才走左前缀阻断判定——若位于本轮首个业务变更之前且两者之间夹着保留的正常业务 entry，则保留不删，其余本次即清（详见 [01 分册 §8.3.C–D](./01-architecture-and-compaction.md)）。
 
 ---
 
@@ -219,8 +219,8 @@ guard 回调按以下顺序返回 `undefined`（放行）或拒绝对象 `{ reas
 ### 4.4 模型实际看到的错误文本形态（重要排障细节）
 
 - **Guard 拒绝**：guard 返回 `{ reason, info }` 时，宿主把它转成工具错误消息，模型看到的正文形如 **`Error: compress_context must be called alone ...`**——**只有 `reason` 文本，不带 `ACC_CONCURRENT_COMPRESS` 或 `ACC_FORCED_ROUND` 字符串**。因此写测试断言 guard 拒绝时不能断言 `resultText` 包含 `ACC_CONCURRENT_COMPRESS`（本机开发第一批时实测踩过这个坑，测试里改为匹配 `'must be called alone'` 或 `'Level-3 forced round'`）。
-- **`AccCompactionError`（业务校验错误）**：`src/error.ts` 中 `AccCompactionError extends HarnessError`，构造为 `super(code, message, { cause, details })`（name 为 `'AccCompactionError'`，`code` 字段为 `ACC_*` 码）。工具抛异常时宿主会把错误格式化进 `isError: true` 的 `tool/result`（具体字符串格式由宿主 `dsh-tools` 统一格式化，通常包含错误名与 message；message 文本本身已写得自解释，例如包含 `Stale compression manifest: b12...`）。
-- 压缩校验失败发生在 `appendPluginRecord`/`session.append` **之前**，且失败会原样抛出；**失败的压缩尝试不会消费清单（`manifest.consumed` 不变）**，除了两类特殊情况：
+- **`AccCompactionError`（业务校验错误）**：`src/error.ts:57-69` 中 `AccCompactionError extends HarnessError`，构造函数签名为 `(message: string, code: AccErrorCode, options?: ErrorOptions)`，内部调用 **`super(message, code, options)`**（宿主 `HarnessError` 的签名同样是 `(message: string, code: string, options?: ErrorOptions)`，见 `@deepseek-ai/dsh-error`；参数顺序是 message 在前、code 在后；`name` 设为 `'AccCompactionError'`，`code` 字段为 `ACC_*` 码）。工具抛异常时宿主会把错误格式化进 `isError: true` 的 `tool/result`（具体字符串格式由宿主 `dsh-tools` 统一格式化，通常包含错误名与 message；message 文本本身已写得自解释，例如包含 `Stale compression manifest: b12...`）。
+- **业务校验/预提交失败（步骤 1–17 及 `runCompress` 前置）**发生在 `appendPluginRecord`/`session.append` **之前**，原样抛出且不写会话日志/surface；**任何失败（含步骤 18 提交失败 `ACC_INVARIANT_VIOLATED`）都不会消费清单（`manifest.consumed` 不变）**，但步骤 18 失败可能已在日志留下部分写入（见上文）。失败时的运行态/外部副作用边界补充两点：
   - `usePrepared: true` 且失败码为 `ACC_PREPARED_HANDOFF_UNAVAILABLE` 或 `ACC_SUMMARY_OVER_BUDGET` 时，失败处理会**丢弃当前 warm 草稿**（清单本身仍不消费）；
   - 在强压/强制轮里失败后，运行态的 `failures` 不在 `runCompress` catch 里直接累加，而是**在下一轮 `pre-step`** 看到 `runtime.forced` 仍为 true 且 `compressedThisStep` 为 false 时才加 1（见 [01 分册 §9.1](./01-architecture-and-compaction.md)）。
 
@@ -262,7 +262,7 @@ guard 回调按以下顺序返回 `undefined`（放行）或拒绝对象 `{ reas
 
 ## 6. 完整错误码参考（19 个 `ACC_ERROR_CODES`）
 
-`src/error.ts:31-54` 定义封闭字符串数组 `ACC_ERROR_CODES`（共 **19 个**），`AccErrorCode` 为其联合类型；`AccCompactionError` 构造函数接收 `(message, code, options?: { cause?, details? })`（注意参数顺序是 **`message` 在前、`code` 在后**，调用 `new AccCompactionError('...', 'ACC_...')`）。
+`src/error.ts:31-54` 定义封闭字符串数组 `ACC_ERROR_CODES`（共 **19 个**），`AccErrorCode` 为其联合类型；`AccCompactionError` 构造函数接收 `(message: string, code: AccErrorCode, options?: ErrorOptions)`（注意参数顺序是 **`message` 在前、`code` 在后**，调用 `new AccCompactionError('...', 'ACC_...')`；`options` 的类型是标准 `ErrorOptions`，源码实际只传 `{ cause: error }`，没有 `details` 参数——`details` 属于 06 分册中 Typert `RemoteError` 的另一套构造签名，勿混淆）。
 
 | # | 错误码 | 抛出位置与触发条件 | 给模型/使用者的正确处理建议 |
 |---|---|---|---|
@@ -276,7 +276,7 @@ guard 回调按以下顺序返回 `undefined`（放行）或拒绝对象 `{ reas
 | 8 | `ACC_EMPTY_SUMMARY` | `summary.trim()` 为空且未使用有效 `usePrepared` 草稿 | 提供非空三段式摘要正文（或显式使用 `usePrepared: true`） |
 | 9 | `ACC_SUMMARY_OVER_BUDGET` | `pricing.text(modelBody) > computeSummaryBudget(...)`（模型正文超过预算） | 精简摘要文字（不必压缩路径/精确错误，删减冗余复述和过程流水账）；若使用 `usePrepared` 触发此错，草稿已被自动丢弃，需手写更短摘要重试 |
 | 10 | `ACC_NOTHING_TO_COMPRESS` | `compressed.length === 0 && merged === 0`（没有任何非 keep 块可压且没有旧摘要可重置） | 若误把所有块都放进 `keep` 导致无可压内容，去掉不需要保留的 `keep` 项，或等待更多上下文产生 |
-| 11 | `ACC_INVARIANT_VIOLATED` | `appendPluginRecord` 或紧随的 `session.append(plan.inputs)` 抛异常（宿主批量校验/写入失败） | 整批未提交或部分宿主层拒绝；先用 `context_status` 刷新状态，若后续 `fold` 报 `broken` 则按停用处理并排查宿主/并发原因 |
+| 11 | `ACC_INVARIANT_VIOLATED` | 步骤 18 提交中 `appendPluginRecord` 或紧随的 `session.append(plan.inputs)` 抛异常（两次独立日志写入，非单个原子事务） | 清单不会被消费（`manifest.consumed = true` 在 `try` 之后），但**日志/surface 可能已有部分写入**（如声明 record 已单独落盘而成员未落齐），后续 fold 按 `expect` 规则可能置 `broken: true`。若 `fold.broken` 已为 true（ACC 工具被撤下，或直接调 `context_status` 报 `ACC_DEGRADED`），**不要指望 `context_status` 刷新**（它在 `broken` 时也会抛 `ACC_DEGRADED`），应按 `broken` 停用流程只读导出日志核对声明—成员批次；仅在确认未 `broken` 时才用 `context_status` 刷新重试 |
 | 12 | `ACC_FORCED_ROUND` | `ctx.tools.guard` 在 `runtime.forced === true` 时拦截任何非 `compress_context` 工具 | 模型只看到了 reason 文本：`Level-3 forced round: only compress_context is allowed...`；立即用清单里给的 `bN` 调 `compress_context` |
 | 13 | `ACC_ARCHIVE_FAILED` | `losslessToolArchive` 开启时 `archiveTargetTools` 写本地 SQLite 账本失败（或 `openTombstoneStore` 打不开） | **保护性中止压缩**（宁可不折叠也不丢原文）。检查 `ACC_TOMBSTONE_DB` 是否误设成目录、磁盘是否满、账本文件权限/锁冲突；若关闭 `losslessToolArchive` 可跳过新归档但仍可压缩 |
 | 14 | `ACC_ARCHIVE_NOT_FOUND` | `read_archived_tool` / `read_archived_image` 的 `id` 不存在或不属于当前会话 | 核对是否抄错编号（`id` 是 `#id` 数字不是事件 seq），或档案属于另一个会话（不能跨会话读取） |
@@ -291,7 +291,7 @@ guard 回调按以下顺序返回 `undefined`（放行）或拒绝对象 `{ reas
 - **`ToolContextUnavailableError`**（来自 `@deepseek-ai/dsh-tools`，非 `AccCompactionError`）：`exec.agent?.session === undefined` 时 `scopeOf` 或 3 个归档读取工具抛出（正常 Agent 管线执行不会出现，只有脱离 agent 上下文直调时出现）。
 - **普通 `Error`（非 `AccCompactionError`）**：
   - `buildView` 检测到 `fold` 非空节点数与 `session.deriveMessages()` 数量不一致（宿主 surface 与投影错位）；
-  - `planWrites` 在生成批次内部发现 placement `turn/step` 与 `fold` 不一致、`stub.node.result === null`（残桩节点无原始工具载荷）等不变量违例；这些在 `compressContext` 的第 17 步 `try` 之外抛，因此不会被包成 `ACC_INVARIANT_VIOLATED`，而是原样以普通 `Error` 抛出；
+  - `planWrites` 在生成批次内部发现 placement `turn/step` 与 `fold` 不一致、`stub.node.result === null`（残桩节点无原始工具载荷，`src/surface-writes.ts:467`）等不变量违例；`planWrites` 在 `src/runtime.ts:429` 被调用，其内部检查均发生在 `compressContext` 第 **18** 步提交 `try`（`src/runtime.ts:460-470`）之外，因此不会被包成 `ACC_INVARIANT_VIOLATED`，而是原样以普通 `Error` 抛出；
   - `preset-toggle.ts` 在 `configEditor` 不存在或无法找到 preset 时抛普通 `Error`，经 Remote `setPresetsAccEnabled` 捕获后统一包装为 **`RemoteError('activeCompression/toggle-failed', message, { message })`** 返回给客户端设置页显示（见 [06 分册](./06-client-ui-and-remote.md)）。
 
 ### 兼容旧 `micro` 记录的枚举说明

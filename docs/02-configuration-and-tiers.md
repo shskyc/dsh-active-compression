@@ -60,7 +60,7 @@
 - **`resolveConfig` 有效默认**：未在 `config` 中给出该字段时，解析后得到的确切值。
 - **单位 / `resolve` 说明**：原始配置层的数值，除非标注“已换算”，解析层只是照搬或填默认值（真正换算为 token 在 `paramsFor` 中做，见 §3）。
 
-### 2.1 作用域、开关与思考模式（10 个字段）
+### 2.1 作用域、开关与思考模式（8 个字段）
 
 | # | 字段 | schema 类型与约束 | schema default | `resolve` 有效值 | 热生效 | UI 暴露 | 说明 |
 |---|---|---|---|---|---|---|---|
@@ -103,10 +103,10 @@
 | 23 | `manifestRenderBudget` | number，`step(1).min(0)` | 无 | **`8_000`** | **绝对 token**（**无单位字段**，不是 K、不乘 1000） | 不参与窗口换算 |
 
 补充：
-- `l1Unit..zoneLimitUnit` 除上表 11 个外还包括下面保护尾和区间上限的 3 个单位键（合计 **8 个** `*Unit` 枚举键，全部 schema 默认 `'percent'`）。
+- `*Unit` 枚举键分布：上表有 **6 个**（`l1Unit`、`l2Unit`、`l3Unit`、`targetUnit`、`minCompressUnit`、`summaryBudgetMaxUnit`），下面保护尾和区间上限节还有 **2 个**（`tailTokensUnit`、`zoneLimitUnit`），合计 **8 个** `*Unit` 枚举键（全部 schema 默认 `'percent'`）。
 - `manifestRenderBudget` schema `min(0)` **没有下限 1024**（上游 v0.8.1 有 `1_024` 硬下限和 `12_000` 默认值；本分支是默认 `8_000`、下限 `0`）。`tokenBudget` 对它完全不调用（`paramsFor` 直接透传 `manifestRenderBudget: config.manifestRenderBudget`）。
 
-### 2.4 保护尾与里程碑/区间上限（9 个字段）
+### 2.4 保护尾与里程碑/区间上限（8 个字段）
 
 | # | 字段 | schema 类型与约束 | schema default | `resolve` 有效值 | 默认单位 | 说明 |
 |---|---|---|---|---|---|---|
@@ -249,4 +249,4 @@ budget = Math.min(Math.floor((compressedTokens + mergedOldSummaryTokens) / p.sum
 | 未写的 `thinkingMode` | （未写） | `'independent'` | 走代码默认独立折叠推理块 |
 | 未写的 `ingestMinChars` / `ingestTextMinChars` | （未写） | `8192` / `49152` | 走代码默认阈值 |
 
-设置页「Preset 内置压缩与 `/compact` 控制」的状态对应：当前 profile 中 preset `standard`（以及其它 preset 视配置）已把 `compaction-basic.auto` 设为 `false`、`dsh-command-compact` 设为 `disabled: true`（满足 `isAccEligible` 的接管前提）。注意若 preset 的 Loader 条目里 `compaction-basic` 整个被 `disabled` 或 `isAccEligible` 因故返回 false，ACC 会自动让位撤下自己的工具（见 [01 分册 §1](#1-定位与-dsh-内置压缩的分工)）。
+设置页「Preset 内置压缩与 `/compact` 控制」的状态对应：当前 profile 中 preset `standard`（以及其它 preset 视配置）已把 `compaction-basic.auto` 设为 `false`、`dsh-command-compact` 设为 `disabled: true`（满足 `isAccEligible` 的接管前提）。注意若 preset 的 Loader 条目里 `compaction-basic` 整个被 `disabled` 或 `isAccEligible` 因故返回 false，ACC 会自动让位撤下自己的工具（见 [01 分册 §1](./01-architecture-and-compaction.md#1-定位与-dsh-内置压缩的分工)）。

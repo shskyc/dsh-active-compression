@@ -245,9 +245,9 @@ const compressed = selectionUniverse.filter(block => !keptNumbers.has(block.numb
 
 ---
 
-## 8. `compressContext` 全流程与校验顺序（`src/runtime.ts:289-505`）
+## 8. `compressContext` 全流程与校验顺序（`src/runtime.ts:273-506`）
 
-整个 `compressContext` 是**同步函数**（无 `await`），这保证了声明 plugin record 与紧随其后的 `session.append(plan.inputs)` 之间**不会插入其他事件**，严格满足 §3.3 的 `expect` 紧邻规则。
+整个 `compressContext` 是**同步函数**（无 `await`），这保证了声明 plugin record 与紧随其后的 `session.append(plan.inputs)` 之间**不会插入其他事件**，严格满足 §3.3 的 `expect` 紧邻规则。但要注意：它们在代码里是**先后两次独立的日志提交调用**（先 `appendPluginRecord` 单独提交 1 条声明事件，再 `session.append` 提交 surface 事件批次），**不是同一个原子事务**；“同步无 `await`”只保证两次调用之间不夹入其它事件，并不意味着第二次调用失败时会自动撤销第一次已提交的声明。
 
 ### 8.1 外层前置（`src/tools.ts`）
 
@@ -278,9 +278,9 @@ const compressed = selectionUniverse.filter(block => !keptNumbers.has(block.numb
 | 15 | 调 `planWrites(view, fold, selectionUniverse, compressedIdsSet, method, strong, body, { turn: fold.turn, step: fold.step }, snapshot.total, pricing, toolStubTexts, archiveIdsMap)` 生成写入计划 | 内部普通 `Error`（如 placement 不符）不包成 ACC 码 |
 | 16 | 若 `archiveBatch.count > 0`（本次新唯一账本 ID 数 >0）：设置 `data.archivedToolCount`、`archivedRawBytes`，`archivedTombBytes = plan.archiveIndexBytes + survivingStubBytes`（摘要有界归档索引字节 + 仍留在 surface 作残桩的新归档文本字节） | — |
 | 17 | 构造 `record`：`{ ...plan.data, decision: { turn: fold.turn, step: fold.step, anchorSeq: runtime.anchor?.seq ?? null }, hints: runtime.hintCount, ...(lastStatusTokens !== null ? { statusTokens: lastStatusTokens } : {}) }`。**无锚点时 `decision.anchorSeq` 显式写 `null`**（统计层据此绝不借用历史旧请求锚点）。 | — |
-| 18 | **提交**：先 `appendPluginRecord(session, ACC_COMPRESS_RECORD_TYPE, record)`（非 surface、`ignorable: true` 事件），紧接着 **`session.append(plan.inputs)`** 一次性批量提交全部 surface 输入。任一抛错包装为 **`ACC_INVARIANT_VIOLATED`**（带 `cause`） | `ACC_INVARIANT_VIOLATED` |
+| 18 | **提交（两次独立日志写入）**：先 `appendPluginRecord(session, ACC_COMPRESS_RECORD_TYPE, record)` 单独提交 1 条非 surface、`ignorable: true` 的声明事件（宿主实现内部走 `session` 记录追加并立即返回 seq），紧接着 **`session.append(plan.inputs)`** 批量提交全部 surface 输入（摘要 + void 占位 + 残桩）。任一抛错包装为 **`ACC_INVARIANT_VIOLATED`**（带 `cause`）；若前者已提交成功而后者抛错，声明事件会留在日志中（见下方说明） | `ACC_INVARIANT_VIOLATED` |
 
-> **已落账不回滚说明**：步骤 11/12/14 的 SQLite 账本写入在步骤 18 会话提交之前。如果步骤 18 的 `session.append` 失败，会话日志/surface 没有折叠，但已经写进 SQLite 的账本行不会回滚（留着只会成为暂时未被引用的 `kept` 行，同会话同内容以后去重复用，不会导致原文丢失）。反之，只要归档写库失败（步骤 14），本次会话压缩会被**阻止提交**（`losslessToolArchive` 开启时不允许“没归档成功就把工具结果删了”）。
+> **提交非单事务、失败不回滚说明**：步骤 11/12/14 的 SQLite 账本写入在步骤 18 会话提交之前，且**不会**随步骤 18 失败回滚（留下的行只是暂时未被引用的 `kept` 行，同会话同内容以后去重复用，不会导致原文丢失）。步骤 18 内部同样是两次独立写入：若 `appendPluginRecord` 已成功而随后的 `session.append(plan.inputs)` 抛错（或部分成员已写入），**已提交的压缩声明 record 不会从日志回滚**，surface 未按完整计划折叠；后续 fold 重放时因声明之后 `expect > 0` 而紧随的成员不齐/夹入其它事件，会按 §3.3 置 **`broken: true`** 自保护停用（与 [05 分册 `ACC_INVARIANT_VIOLATED` 条目](./05-tools-prompt-and-guards.md) 一致；此时 `context_status` 也会因 `takeSnapshot` 检查 `fold.broken` 而抛 `ACC_DEGRADED`）。步骤 18 抛错同样**不会消费清单**（`manifest.consumed = true` 在 `try/catch` 之后的 `src/runtime.ts:471`）。只有发生在步骤 1–17 及 `runCompress` 前置阶段的**业务校验/预提交阶段失败**才保证会话日志与 surface 零写入。反之，只要归档写库失败（步骤 14），本次会话压缩会在提交前**被阻止**（`losslessToolArchive` 开启时不允许“没归档成功就把工具结果删了”）。
 
 ### 8.3 `planWrites` 如何决定每个节点的去向（`src/surface-writes.ts`）
 
@@ -310,11 +310,12 @@ const compressed = selectionUniverse.filter(block => !keptNumbers.has(block.numb
 - **tool**：
   - 已 `removed.has(seq)`（随调用方整删了）或 `dropped.length === 0`（未选它压缩，如 normal 的旧残桩、保留结果）→ 跳过；
   - 否则 `markPrimaryMutation`：若 `!pairing.callForResultSeq.has(entry.node.seq)`（无配对调用方的孤儿）→ 加 `removed`；否则加入 `stubbed`（保留消息节点和配对，只把可见文本换成残桩）。**strong 冻结区里调用方被保留的 live 结果也会在这里变成残桩，而不是留空。**
-- **其它角色（user / developer / system）**：
+- **其它角色（user / developer / system）**：本段循环开头先定义 **`inFrozen = strong && index <= view.zoneEdge`**（`src/surface-writes.ts:279`；**注意它自带 `strong` 条件，在 `normal` 下恒为 `false`**），并定义 `isHint = entry.message.role !== 'system' && sourceKind === 'acc-hint'`（`acc-hint` `count=0` 故其 `dropped` 恒为空数组）：
   - `dropped.length > 0` → `markPrimaryMutation`；
-  - 非 `inFrozen` 的 `acc-hint`（`role !== 'system' && source.kind === 'acc-hint'`，其 `dropped` 恒空）→ 加入 `deferredHintIndices` 延后判定；
-  - 其余满足 `dropped.length > 0 || isHint || (inFrozen && entry.blocks.length === 0 && role !== 'system')` → 加 `removed`，若 `entry.summary` 记入 `supersedes` 并累加 `supersededTokens += entry.tokens`。
-  - 结论：**normal 永不移除旧摘要**（除非它被显式放入 targets？不会，`entry.summary` `count=0` 永不在 targets，所以 normal 的 `supersedes` 恒空）；**strong 会移除所有旧摘要**（冻结区里的摘要 `inFrozen` 加 `removed`；若旧摘要下标 `> zoneEdge` 不可能存在，因为 `zoneEdge` 就是最后一个摘要下标）且**全清所有 `acc-hint`**（冻结区直删，冻结区外的进 deferred 后因 `strong` 恒 true 全删）。`role === 'system'` 永远不会被放入 `removed`。
+  - `isHint && dropped.length === 0 && !inFrozen`（在 `normal` 下包含**所有** hint，无论是否在 `zoneEdge` 之前；在 `strong` 下只包含 `zoneEdge` 之后的非冻结 hint）→ 加入 `deferredHintIndices` 延后判定；
+  - 其余满足 `dropped.length > 0 || isHint || (inFrozen && entry.blocks.length === 0 && role !== 'system')` → 直接加 `removed`，若 `entry.summary` 记入 `supersedes` 并累加 `supersededTokens += entry.tokens`（在 `strong` 下，`isHint` 且 `inFrozen` 为 true 的冻结区 hint 走这里直接进 `removed`）。
+  - 结论：**normal 永不移除旧摘要**（摘要的 `source.kind === 'acc-summary'` 而非 `'acc-hint'`，所以 `isHint` 为 false；其 `count=0` 不在 `targets` 中，且 normal 下 `inFrozen` 为 false，故不会命中任何移除条件，normal 的 `supersedes` 恒空）；**strong 会移除所有旧摘要**（`zoneEdge` 就是最后一个摘要的下标，所有旧摘要都在 `0..zoneEdge` 内，`inFrozen` 为 true，进 `removed` 与 `supersedes`）。`role === 'system'` 永远不会被放入 `removed`。
+  - **`acc-hint` 最终清理结论**（结合本节 D 的 `deferredHintIndices` 循环 `src/surface-writes.ts:350-355` 与 `canCleanWithoutBreakingPrefix` 首条 `strong || candidateIndex <= view.zoneEdge`）：**`strong` 清掉全部 `acc-hint`**；**`normal` 也会无条件清掉 `<= zoneEdge` 的冻结区旧 hint**（它们在 normal 下同样进入 `deferredHintIndices`，但因 `candidateIndex <= view.zoneEdge` 使检查直接返回 true 而加入 `removed`），只有位于 `> zoneEdge` 且未通过左前缀检查的 hint 才保留（与 §9.3 一致）。
 
 #### D. `canCleanWithoutBreakingPrefix` 与延后项处理（normal 左前缀保护，0.9.5）
 
@@ -327,7 +328,7 @@ const compressed = selectionUniverse.filter(block => !keptNumbers.has(block.numb
 - 先处理 `deferredStubCallerIndices`（逆序）：通过检查的 caller 连同其配对结果加 `removed`；
 - 再处理 `deferredHintIndices`（正序）：通过检查的 hint 加 `removed`。
 
-效果：normal 下若只想压后面的块、不想动前面保留的上下文前缀，夹在保留块前面的旧 hint 和纯残桩壳会**留着不删**（摘要宿主不会跨越保留块前移到它们的位置）；留给下一次 `strong` 一并清理。
+效果：normal 下若只想压后面的块、不想动前面保留的上下文前缀，夹在保留块前面的**非冻结区（`> zoneEdge`）**旧 hint 和纯残桩壳会**留着不删**（摘要宿主不会跨越保留块前移到它们的位置）；留给下一次 `strong` 一并清理（`<= zoneEdge` 的旧 hint 不受此保护，normal 本次即清，见上节结论）。
 
 #### E. 宿点 `hostSeq`、空占位区间与 `degradedAppend`
 
@@ -335,7 +336,7 @@ const compressed = selectionUniverse.filter(block => !keptNumbers.has(block.numb
 - `removedSpans` 把 `voided` 节点在 `fold.nodes` 上合并成极大连续闭区间 `{ startSeq, endSeq }`：
   - `joinable` 条件：非 `host`、非 `system`、且属于 `voided` **或 `node.empty`**（可顺手把中间/相邻的空节点并入同一替换段，减少碎片）；
   - **只有当一段里至少包含一个 `voided` 节点时才产出 span**（纯相邻 `empty` 节点不会单独产生空占位替换）。
-- `hostSeq === null` 时摘要作为**尾部追加**（`surfaceOp: 'append'`），此时 **`degradedAppend = true`**（真实条件就是 `hostSeq === null`：没有任何节点被整删，例如只做了 rewrite 或 keep 后无移除且清单非空? 不，`compressed.length===0 && merged===0` 已被前置拒绝，所以通常是全部压的块所在调用壳/结果都保配对 stub 且只 rewrite 而无可删节点，或全组保留而仅……总之只要 `removed` 为空、`hostSeq` 为 null 就是 `degradedAppend: true`，这不是失败）。若 `hostSeq !== null`，摘要用 `replace(hostSeq, hostSeq)` **替换第一个被删节点**（保留在原位置，前置 surface 节点完全不动），`voidedRanges` 各段用空 `developer/message`（`content: []`、`source: { kind: 'acc-void' }`）替换。`role === 'system'` 不会被并入空占位段，因此 system 提示节点永不丢失位置。
+- `hostSeq === null` 时摘要作为**尾部追加**（`surfaceOp: 'append'`），此时 **`degradedAppend = true`**。真实判定条件就是 `removed` 为空（没有任何节点被整节点移除，从而 `hostSeq` 为 `null`）：典型场景是本轮只产生 `rewrites`（只删 assistant reasoning/text）和/或把保留调用壳配对的 `tool/result` 换成残桩（残桩进 `stubbed` 而非 `removed`），不需要整删任何节点。这是合法写入结果，**不是失败**。若 `hostSeq !== null`，摘要用 `replace(hostSeq, hostSeq)` **替换第一个被删节点**（保留在原位置，前置 surface 节点完全不动），`voidedRanges` 各段用空 `developer/message`（`content: []`、`source: { kind: 'acc-void' }`）替换。`role === 'system'` 不会被并入空占位段，因此 system 提示节点永不丢失位置。
 
 #### F. `rewrites` 是怎么落到模型消息上的（重点：没有 `acc-rewrite` 消息）
 

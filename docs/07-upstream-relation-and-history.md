@@ -1,7 +1,7 @@
 # 07 · 与上游的关系、分支谱系、版本演进与研究决策依据
 
 > 本册替代原 `docs/upstream-main-and-papers-20261223.md`（该 2026-12-23 时点研究记录已删除）。它不仅记录“本分支与上游作者仓库有什么不一样、为什么不一样”，也完整保留了旧文档中**不在仓库根目录 `agent-context-compaction-landscape.md` 里的额外 6 篇论文**及其核心实验结论，避免删除旧文件后研究依据丢失。
-> 说明：文中引用的上游 ref/tag 以本仓库本地已 fetch 的 git 快照为准（本地 `origin/main` 上次记录为 `0bd10ee`，上游 tag 核对到 `v0.8.1` = `43dd2bc`），不表示作者远端此刻没有更新的提交；所有哈希与拓扑均在本仓库实际执行只读 git 命令核实。
+> 说明：文中引用的上游 ref/tag 以本仓库本地已 fetch 的 git 快照为准（本地 `origin/main` 上次记录为 `0bd10ee`，上游 tag `v0.8.1` 指向的 commit（peeled commit）为 `43dd2bc`；本文所列 tag 短哈希均指其 commit，非 annotated tag 对象自身的哈希），不表示作者远端此刻没有更新的提交；所有哈希与拓扑均在本仓库实际执行只读 git 命令核实。
 > 导航：[返回文档索引](./README.md) · [根 README](../README.md) · [前 15 篇论文全景对比](../agent-context-compaction-landscape.md)
 
 ---
@@ -14,9 +14,9 @@
 - **`origin`（作者上游）**：`https://github.com/a1398394385/dsh-active-compression`（fetch 配置了镜像 `gh.jjj.gv.uy`，push 为 GitHub 直连）。
 - **`fork`（个人 fork `shskyc`）**：`https://github.com/shskyc/dsh-active-compression`。
 
-当前工作分支是 **`feat/lossless-archive-microcut`**（HEAD `8af602c`）。仓库里还有另外两个互相独立、**不在本分支祖先链上**的 worktree 分支：
+当前工作分支是 **`feat/lossless-archive-microcut`**（当前 HEAD **`4fbca0b`**，为本文档集提交；代码基线为 **`8af602c`**，两者 `src/` 与 `package.json` 完全一致）。仓库里还有另外两个互相独立、**不在本分支祖先链上**的 worktree 分支：
 - `feat/phase0-audit-fresh-shadow`（`e740fa1`，路径 `D:\gitclone\dsh-active-compression-pr2`）：早期给上游提 PR #3 用的分支，后经修正独立演进；
-- `fix/compression-hint-and-stub-residue`（`f22c473`）：给上游提交的强压提示与残桩残留修复 PR #4 的源分支。
+- `fix/compression-hint-and-stub-residue`（`f22c473`，路径 `D:\gitclone\dsh-active-compression-upstream-audit`）：给上游提交的强压提示与残桩残留修复 PR #4 的源分支。
 
 ### 1.2 分叉点：`v0.5.3`（`01a5d56`），此后从未 merge 上游主线
 
@@ -24,12 +24,12 @@
 
 | 对照 ref | commit | `merge-base(HEAD, ref)` | 本分支独有提交数 | 对方独有提交数 | 对方是本分支祖先？ |
 |---|---|---|---|---|---|
-| `v0.7.0` | `8ea95cc`（`8ea95cc537c0c96ae2f945bc64e95abdc2fd685d`，2026-12-23） | `01a5d56`（`v0.5.3`） | 28 | 24 | **否** |
-| `v0.8.0`（上游 tag） | `37f71c1`（`37f71c13a06d49ecc2fbc37c2667ddc7882d78ae`，2026-12-25） | `01a5d56` | 28 | 34 | **否** |
-| `v0.8.1`（上游 tag） | `43dd2bc`（`43dd2bc9513fb5bb0c008ceffdf93d0149ed9015`，2026-12-25） | `01a5d56` | 28 | 36 | **否** |
-| `origin/main`（本地 ref） | `0bd10ee` | `01a5d56` | 28 | 38 | **否** |
+| `v0.7.0` | `8ea95cc`（`8ea95cc537c0c96ae2f945bc64e95abdc2fd685d`，2026-12-23） | `01a5d56`（`v0.5.3`） | 29 | 24 | **否** |
+| `v0.8.0`（上游 tag） | `37f71c1`（`37f71c13a06d49ecc2fbc37c2667ddc7882d78ae`，2026-12-25） | `01a5d56` | 29 | 34 | **否** |
+| `v0.8.1`（上游 tag） | `43dd2bc`（`43dd2bc9513fb5bb0c008ceffdf93d0149ed9015`，2026-12-25） | `01a5d56` | 29 | 36 | **否** |
+| `origin/main`（本地 ref） | `0bd10ee` | `01a5d56` | 29 | 38 | **否** |
 
-`git cherry -v v0.8.1 HEAD` 里 28 个本分支独有提交全部标 `+`（没有与上游 patch-id 完全相同的原样 cherry-pick）——**所有吸收上游思路的地方都是独立重写/适配后单独提交的**。
+`git cherry -v v0.8.1 HEAD` 在当前 HEAD `4fbca0b` 实测共 **29** 行、全部标 `+`（在代码基线 `8af602c` 时点为 28 个，新增的 `4fbca0b` 是纯文档提交；没有与上游 patch-id 完全相同的原样 cherry-pick）——**所有吸收上游思路的地方都是独立重写/适配后单独提交的**。
 
 ### 1.3 重要读 diff 警示：别把“上游后增未合入”当成“本分支删掉了”
 
@@ -66,7 +66,9 @@
   - 设置分组重排与 L1/L2/L3 单位统一原子切换（`2c8c0ea`）、MC-Clone v4.2 Track S benchmark（`7747044`）。
 - **`v0.8.1`（`43dd2bc` / `95e0dba`）**：基于 PR #4 的修复，补齐**强压清过期 `acc-hint`、解锁非保护旧残桩组**，并由作者自己加上了更精细的 **normal 左侧前缀安全清理**（`95e0dba`），带 7 项 `tests/residue-cleanup.spec.ts` 回归测试。
 
-### 2.2 全维度对照表（本分支 HEAD `8af602c` vs 上游 `v0.8.1`）
+### 2.2 全维度对照表（本分支代码基线 vs 上游 `v0.8.1`）
+
+> 本节“本分支”指代码基线 `8af602c`（与当前 HEAD `4fbca0b` 的代码完全相同）外加工作区既有的 DSH 0.4 兼容改动（overflow 监听差异另见 01 分册 §9.4，与本表各维度不冲突）。
 
 | 维度 | 上游作者 `v0.8.1` | 本分支（当前本地分支） | 差异原因 / 取舍说明 |
 |---|---|---|---|
@@ -129,6 +131,7 @@
 | **0.9.4 强压与残留修复** | **`0599c38`**, `8ad5503` | 2026-12-25 11:07 / 11:11 | 针对 `dd251877` 第 11 次 forced strong 只降 24.4% 的根因（只压一页 manifest、旧墓碑残桩锁死调用壳、长 `acc-hint` 残留、tokensAfter 漏算非块差）：①strong 改为全候选；②压缩时清 surface 上的 hint；③整组移除只剩非保护残桩的调用组并附摘要 `Folded archive index`；④`tokensAfter` 改按精确前后消息净差。`8ad5503` 对齐测试到 DSH0.4 `ctx.agents.create` 和底座 `maxPressureFailures` 熔断并把候选命名为 `0.9.4` |
 | **0.9.5 两批移植** | **`103fd3d`**, **`d7e6d7d`** | 2026-12-25 22:36 / 22:39 | 第一批 3 项（并发/嵌套守卫与未落盘保护、入站排除与 0.85 比例、normal stale 全有或全无重验）；第二批 2 项（normal 左侧前缀保护、FIFO 配对），README 合并记录为 `0.9.5` 候选并打包安装到 desktop。独立测试会话专项 T1–T8 验收 **0 插件逻辑缺陷** |
 | **HEAD 文案收尾** | **`8af602c`** | 2026-12-25 23:35 | 纯文本提交（`Text only; no logic or package rebuild`）：`ACC_MANIFEST_STALE` 错误消息补明“全有或全无，调一次 `context_status` 刷新整张清单”，README 补 clean checkout 先跑 `scripts/build.mjs` 说明。**未改 package.json 版本、未重打包**（desktop 运行的 0.9.5 包内报错文案是 `8af602c` 之前的文本） |
+| **本文档集提交（当前 HEAD）** | **`4fbca0b`** | 2026-12-26 00:52 | 纯文档提交（`docs(acc): add comprehensive local-branch documentation set`）：新增本目录 `README.md` 与 01–08 共 9 篇分册，删除被替代的旧时点记录 `docs/upstream-main-and-papers-20261223.md`，根 `README.md` 增加 2 行文档链接；**未改 `src/`、测试或 `package.json`**，代码基线仍与 `8af602c` 相同 |
 
 ---
 
@@ -235,10 +238,10 @@
 
 为了避免下一位开发者看着 `package.json` 的 `version` 产生困惑，必须清楚下面这套“已提交 vs 未提交 vs 已安装包”的精确对应关系：
 
-| 维度 | HEAD（`8af602c`）已提交 | 当前工作区未提交（4 个 ` M` 文件） | desktop 已安装运行的 `0.9.5` |
+| 维度 | HEAD 已提交（当前 `4fbca0b`，`package.json` 等代码配置同 `8af602c`） | 当前工作区未提交（4 个 ` M` 文件） | desktop 已安装运行的 `0.9.5` |
 |---|---|---|---|
-| 来源 | 分支正常提交链（`d7e6d7d` 后加文案收尾 `8af602c`） | 2026-12-24 遗留的 DSH 0.4 适配改动（一直有意不提交进功能 commit，保持 unstaged） | 用**隔离干净目录**构建：`git archive d7e6d7d` 解包后 + 加上这 4 个未提交适配文件（并把 `package.json` version 设为 `0.9.5`）构建、打包、安装 |
-| `package.json` | `version: "0.9.2"`；`engines.dsh: ">=0.3.0-rc.2 <0.4.0"`；peer/devDeps 为 `0.3.0-rc.2` 线 | `version: "0.9.3"`（脏值，不是安装版本！）；`engines.dsh` 及 17 个 peerDeps + 2 个运行 deps 放宽为 `<0.5.0-0`；38 个 devDeps 升到 `0.4.0-alpha.1` | 包内 `version: "0.9.5"`，`engines.dsh: ">=0.3.0-rc.2 <0.5.0-0"` |
+| 来源 | 分支正常提交链（`d7e6d7d` 后加文案收尾 `8af602c`，再加纯文档提交 `4fbca0b`） | 2026-12-24 遗留的 DSH 0.4 适配改动（一直有意不提交进功能 commit，保持 unstaged） | 用**隔离干净目录**构建：`git archive d7e6d7d` 解包后 + 加上这 4 个未提交适配文件（并把 `package.json` version 设为 `0.9.5`）构建、打包、安装 |
+| `package.json` | `version: "0.9.2"`；`engines.dsh: ">=0.3.0-rc.2 <0.4.0"`；peer/devDeps 为 `0.3.0-rc.2` 线 | `version: "0.9.3"`（脏值，不是安装版本！）；`engines.dsh` 及 **17 个 `@deepseek-ai/dsh-*` peerDeps** + **2 个运行 deps**（`dsh-typert-protocol`、`dsh-util-values`）放宽为 `<0.5.0-0`（另有 `@deepseek-ai/cordis` peer 保持 `^4.2.0` 不变，故 peerDependencies 总数为 **18**；`schemastery`、`zod` 未变）；38 个 `dsh-*` devDeps 升到 `0.4.0-alpha.1` | 包内 `version: "0.9.5"`，`engines.dsh: ">=0.3.0-rc.2 <0.5.0-0"` |
 | `pnpm-lock.yaml` / `pnpm-workspace.yaml` | 锁定 `0.3.0-rc.2` 依赖树 | 锁定 `0.4.0-alpha.1` 依赖树（diff +885/−807）；`pnpm-workspace.yaml` 增加 **75 个** `minimumReleaseAgeExclude` 条目（放行 alpha 包供应链最小发布年龄） | 运行时用 desktop profile 自己的依赖树（由 pnpm 安装 tarball 时按 profile 解析） |
 | `src/index.ts` overflow 监听 | 监听 **`agent/request-error`**（第 235–244 行）：`payload.failure.code === CONTEXT_WINDOW_EXCEEDED_CODE` | 改为监听 **`agent/request-finish`**（第 235–245 行）：`({ agent, reason })`，判断 `(reason.kind === 'error' \|\| reason.kind === 'aborted') && reason.failure.code === CONTEXT_WINDOW_EXCEEDED_CODE` | 包含 `request-finish` 版本（含 `0.9.5` 第一批守卫代码 + 此 hunk；**不包含 `8af602c` 的文案微调**，因为 `8af602c` 是在安装后才提交的纯文字修改） |
 

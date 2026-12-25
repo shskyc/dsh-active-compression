@@ -9,7 +9,7 @@
 
 ### 1.1 代码状态与数据库路径解析
 
-- `src/tombstone.ts:1` 带有 `// @ts-nocheck`（同样带 `@ts-nocheck` 的还有从独立挂件移植来的 `src/dock-host.ts:1`），因此这两个文件不受 `tsc` 严格类型检查约束，修改时需靠测试与运行验证。
+- 仓库共有 **3 个**首行带 `// @ts-nocheck` 的源码文件：`src/tombstone.ts:1`、`src/dock-host.ts:1`，以及客户端挂件 `src/client/acc-dock.ts:1`（后两个同样移植自独立 `context-dock` 挂件）。因此这 **3 个文件**都不受 `tsc` 严格类型检查约束，修改时需靠构建、Vitest 与运行验证（不要只记住前两个文件）。
 - `tombstoneDbPath()`（`src/tombstone.ts:47-57`）按以下优先级决定 SQLite 文件完整路径：
   1. `process.env.ACC_TOMBSTONE_DB?.trim()` 非空 → **直接原样返回该字符串**（它是完整文件路径，不是目录；若误设成目录会在 `new DatabaseSync` 时报错）。
   2. `home = process.env.CTM_HOME?.trim() || process.env.ACC_TOMBSTONE_HOME?.trim()` 非空（**`CTM_HOME` 优先于 `ACC_TOMBSTONE_HOME`**）→ `<home>/ledger.sqlite`。
@@ -27,13 +27,13 @@
 打开时的 Pragmas（`src/tombstone.ts:21-24`）：
 `journal_mode = WAL`、`busy_timeout = 5000`、`synchronous = NORMAL`、`foreign_keys = ON`。
 
-数据库内有 **3 张基础表 + 1 张 CTM 兼容 FTS 表**（此外本插件自己的 `acc_archive_chunks` 系列见 [第 3 节](#3-分块索引与检索archive-indexts)、`acc_archived_images` 见 [04 分册](./04-experimental-and-multimodal.md)）：
+数据库内有 **3 张基础表 + 1 张 CTM 兼容 FTS 表**（此外本插件自己的 `acc_archive_chunks` 系列见 [第 3 节](#3-分块索引与检索srcarchive-indexts)、`acc_archived_images` 见 [04 分册](./04-experimental-and-multimodal.md)）：
 
 | 表 | 列（完整） | 本插件写入说明 |
 |---|---|---|
 | `sessions` | `session_id TEXT PRIMARY KEY`, `workspace TEXT`, `started_at INTEGER`, `last_seen INTEGER`, `state TEXT` | **为 CTM 兼容而建，本插件代码从不写入** |
 | `blobs` | `hash TEXT PRIMARY KEY`（原文 UTF-8 的 SHA-256 hex）、`bytes BLOB`（zstd 压缩后字节）、`raw_size INTEGER NOT NULL`（未压缩字节数）、`codec TEXT NOT NULL`（恒写 `'zstd'`）、`refcount INTEGER NOT NULL DEFAULT 1`、`first_seen INTEGER NOT NULL`（ms） | 原文按 SHA-256 跨会话去重；`refcount` 只增不减（源码无递减/GC 逻辑） |
-| `ledger`（14 列） | `id INTEGER PRIMARY KEY AUTOINCREMENT`、`at INTEGER NOT NULL`（ms）、`session_id TEXT NOT NULL`、`turn INTEGER`（恒 `null`）、`step INTEGER`（恒 `null`）、`call_id TEXT`、`tool TEXT`（默认 `'tool'`）、`args_digest TEXT`（恒 `null`）、`reason TEXT NOT NULL`（`'acc-compress'` 或 `'acc-ingest'`）、`blob_hash TEXT`、`facts TEXT`（JSON 数组字符串）、`tombstone TEXT`、`snippet TEXT`、`state TEXT NOT NULL DEFAULT 'kept'`、`last_read INTEGER` | 压缩写入时 `call_id` 取自工具结果 `toolCallId`；`turn/step/args_digest` 本插件写 `null`（为 CTM 列兼容保留）；`blob_hash` 在 DDL 中未声明 `FOREIGN KEY` 约束 |
+| `ledger`（15 列） | `id INTEGER PRIMARY KEY AUTOINCREMENT`、`at INTEGER NOT NULL`（ms）、`session_id TEXT NOT NULL`、`turn INTEGER`（恒 `null`）、`step INTEGER`（恒 `null`）、`call_id TEXT`、`tool TEXT`（默认 `'tool'`）、`args_digest TEXT`（恒 `null`）、`reason TEXT NOT NULL`（`'acc-compress'` 或 `'acc-ingest'`）、`blob_hash TEXT`、`facts TEXT`（JSON 数组字符串）、`tombstone TEXT`、`snippet TEXT`、`state TEXT NOT NULL DEFAULT 'kept'`、`last_read INTEGER` | 压缩写入时 `call_id` 取自工具结果 `toolCallId`；`turn/step/args_digest` 本插件写 `null`（为 CTM 列兼容保留）；`blob_hash` 在 DDL 中未声明 `FOREIGN KEY` 约束；`last_read` 已直接包含在当前 `CREATE TABLE` DDL 中（`src/tombstone.ts:31`），对早期缺列老库再由第 68 行 `ALTER TABLE` 补齐 |
 
 - 普通索引（第 33–35 行）：`idx_ledger_session (session_id, at)`、`idx_ledger_call (call_id)`、`idx_ledger_hash (blob_hash)`。
 - `snippet` = `text.replace(/\s+/g, ' ').slice(0, 160)`（压空白后前 160 UTF-16 码元）。
@@ -300,7 +300,7 @@ DDL（第 64–92 行）：
 - **`strong`**：额外加上冻结区 `view.entries.slice(0, view.zoneEdge + 1)` 的所有块 `ref.seq`，以及 `session.snapshotEvents()` 中**所有 `tool/result` 事件的 `seq`**——因为 strong 会把冻结区连同旧摘要重写，工作账本应从历史不可变原始事件重新汇总全部执行事实，而不是只从模型上一版摘要里转抄。
 
 摘要内部的完整拼接顺序（精确）：
-1. `<acc-summary depth="..." method="..." blocks="..." tokens="...">` 开始标签（`tokens` 属性值在标签生成时用最终 text 的 token 数填充，见 [01 分册](./01-architecture-and-compaction.md)）；
+1. `<acc-summary depth="..." method="..." blocks="..." tokens="...">` 开始标签（标签属性 `tokens` = 本次 `compressedBlocks` 被压块的 `tokens` 之和，**不是**摘要正文的 token 数；整条 `<acc-summary>` 字符串的 `pricing.text` 估价另存在 plugin record 的 `data.summaryTokens` 字段中，源码 `src/surface-writes.ts:385,390,395`，见 [01 分册 §8.4–§8.5](./01-architecture-and-compaction.md)）；
 2. 固定 preamble（`CHECKPOINT_PREAMBLE`，位于模型正文**之前**）：`This is an automatically generated checkpoint of earlier history. Continue from the messages after it; do not repeat work it already records.`；
 3. **`modelBody`**（模型写的 `summary.trim()`，预算检查只针对它）；
 4. **`ledger`**（工作账本，非空时，`\n\n` 分隔）；

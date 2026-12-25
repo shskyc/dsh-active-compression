@@ -19,7 +19,7 @@
 
 ### 1.2 HEAD 声明依赖 vs 当前工作区依赖（重要差异）
 
-- **HEAD（`8af602c`）已提交的 `package.json`**：`version` 写的是 `0.9.2`，`engines.dsh` 与 17 个 `@deepseek-ai/dsh-*` peerDependencies 范围是 **`>=0.3.0-rc.2 <0.4.0`**，`devDependencies` 中的 38 个 DSH 包锁在 **`0.3.0-rc.2`**。
+- **HEAD 已提交的 `package.json`（当前 `4fbca0b` 与代码基线 `8af602c` 中的 `package.json` 完全相同）**：`version` 写的是 `0.9.2`，`engines.dsh` 与 17 个 `@deepseek-ai/dsh-*` peerDependencies 范围是 **`>=0.3.0-rc.2 <0.4.0`**，`devDependencies` 中的 38 个 `dsh-*` 包锁在 **`0.3.0-rc.2`**（另有 `@deepseek-ai/cordis` 等 peerDependencies，peer 总数为 18 项）。
 - **当前工作区未提交的 `package.json`**：`version` 是 `0.9.3`（历史脏值），`engines.dsh` 放宽为 **`>=0.3.0-rc.2 <0.5.0-0`**，`devDependencies` 升到 **`0.4.0-alpha.1`**，`pnpm-lock.yaml` 和 `pnpm-workspace.yaml`（含 75 个 `minimumReleaseAgeExclude`）同步对应 `0.4.0-alpha.1`。
 - **当前主工作区 `node_modules`**：安装的是 **`0.4.0-alpha.1`** 的依赖树，和当前工作区 `src/index.ts`（`agent/request-finish`）以及 `tests/integration.spec.ts`（`ctx.agents.create` 等 DSH 0.4 API）**互相匹配**。所以**在主工作区直接跑 `tsc` 和 vitest 是通的**，而且**不要**为了“还原 package.json”去主工作区跑 `pnpm install`，那会把 `0.4.0-alpha.1` 依赖换成 `0.3.0-rc.2` 并弄坏当前测试环境。
 
@@ -133,7 +133,8 @@ src/client/index.ts(14,20): error TS2307: Cannot find module 'dsh-active-compres
 - `tsconfig.client.json`：
   - `include: ["src/client", "src/css-modules.d.ts", "src/types.ts", "src/summary.ts", "src/plan.ts", "src/ingest.ts"]`（`ingest.ts` 在列是因为 `config-fields.ts` 要引用它的阈值默认常量）；
   - 多了 `jsx: "react-jsx"`、`lib: ["ES2024", "DOM", "DOM.Iterable", "ESNext.Disposable"]`、`types: []`（无 Node 类型，防浏览器代码误用 Node API），**没有** `references` 指向 `tsconfig.host.json`。
-  - `tsconfig.host.json` 和 `tsconfig.client.json` 共享 `src/types.ts`、`src/summary.ts`、`src/plan.ts`、`src/ingest.ts` 四个文件，两者的 `rootDir`/`outDir` 都是 `src`/`lib/types`，因此这 4 个共享文件在 `lib/types/` 下的编译输出路径重叠（`tsc -b` 按 host → client 顺序写，后者覆盖同名编译产物，结果一致）。
+- `tsconfig.host.json` 和 `tsconfig.client.json` 共享 `src/types.ts`、`src/summary.ts`、`src/plan.ts`、`src/ingest.ts` 四个文件，两者的 `rootDir`/`outDir` 都是 `src`/`lib/types`，因此这 4 个共享文件在 `lib/types/` 下的编译输出路径重叠（`tsc -b` 按 host → client 顺序写，后者覆盖同名编译产物，结果一致）。
+- **`tsc` 也不检查的源码文件（3 个 `@ts-nocheck`）**：除了 `tsconfig` 不 `include` `tests/` 外，`src/tombstone.ts`、`src/dock-host.ts`、`src/client/acc-dock.ts` 三个文件首行均带有 `// @ts-nocheck`，同样绕过 `tsc` 类型检查（修改这些文件需靠 Vitest、构建与运行验证，不能只跑 `typecheck`）。
 
 ---
 
@@ -154,13 +155,13 @@ src/client/index.ts(14,20): error TS2307: Cannot find module 'dsh-active-compres
 
 - **node 测试文件**：`tests/` 下非 `.client` 的 `.spec.ts` 共 **29 个**。
 - **client 测试文件**：`.client.spec.tsx` 共 **2 个**（`client.client.spec.tsx`、`compress-tool-card.client.spec.tsx`），`.client.spec.ts` 为 0 个。
-- **总计 = 31 个测试文件**；最近一次已提交基线（`d7e6d7d` / `8af602c`，以及隔离干净 `0.4.0-alpha.1` 环境）全量测试结果为 **`31 files / 244 tests` 全部通过**（历史与本任务前实测基线；你修改代码后应以你本次实际执行结果为准）。
+- **总计 = 31 个测试文件**；历史已提交基线（`d7e6d7d` / `8af602c`）记录为 **`31 files / 244 tests` 全部通过**；本次于 **2026-12-26** 在当前 HEAD `4fbca0b` + 工作区既有 4 个 DSH 0.4 兼容文件（`0.4.0-alpha.1` 依赖树、隔离临时 `ACC_TOMBSTONE_DB`）下重跑全量 Vitest，实测同样 **`31 files / 244 tests` 全部通过**（0 失败，37.76s）。你修改代码后应以你本次实际执行结果为准。
 - 分组明细：
   - 核心规划/分块/运行时/提示/投影/重建/写入/工具描述/强压清理（10）：`plan`, `blocks`, `runtime`, `hint`, `measure`, `projection`, `rebuild`, `surface-writes`, `tool-description`, `strong-cleanup`（均 `.spec.ts`）；
   - 集成/加载/扩展/移植回归（5）：`integration`, `loader-composition`, `extensions`, `port-hardening`, `prefix-and-fifo`；
   - Remote/Preset/统计/Phase 0 审计（4）：`remote.host`, `preset-toggle`, `stats`, `phase0`；
   - 账本/索引/摄取/工作账本/图像/warm（10）：`archive-index`, `ingest`, `ingest.integration`, `work-ledger`, `work-ledger.runtime`, `media-archive`, `image-clamp`, `warm-handoff`, `warm-handoff.runtime`, `warm-handoff.integration`；
-  - 客户端（2）：`client.client.spec.tsx`（11 个 `it`）、`compress-tool-card.client.spec.tsx`（7 个 `it`）。
+  - 客户端（2 个文件、共 **17** 项测试）：`client.client.spec.tsx`（**10** 个 `it`，实测运行 10 tests）、`compress-tool-card.client.spec.tsx`（**7** 个 `it`，实测运行 7 tests）；node 侧上述 29 个文件合计 **227** 项测试，`227 + 17 = 244`，与全量 244 项一致。
 - 辅助文件（非 spec，不计入 31）：`support.ts`（会话夹具与 `mountAcc` 真实 Cordis 沙箱）、`mock-adapter.ts`（假模型适配器）、`ui-primitives-stub.tsx`、`client-test-runtime-stub.ts`（被 `client.client.spec.tsx` 显式 import），以及 `tests/fixtures/cordis.yml`。
 
 ### 4.3 本地运行测试与写测试注意事项

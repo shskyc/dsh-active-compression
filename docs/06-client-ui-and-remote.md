@@ -1,6 +1,6 @@
 # 06 · 客户端挂件、工具卡、设置页与 Remote 接口
 
-> 适用范围：当前本地分支（`feat/lossless-archive-microcut`，代码基线 HEAD `8af602c` + 工作区既有 DSH 0.4 兼容改动）。
+> 适用范围：当前本地分支（`feat/lossless-archive-microcut`，当前 HEAD `4fbca0b`；代码基线与 `8af602c` 一致，外加工作区既有 DSH 0.4 兼容改动）。
 > 本册依据 `src/client/`、`src/remote.ts`、`src/dock-host.ts`、`src/preset-toggle.ts`、`src/types.ts` 与 `scripts/build.mjs` 逐行核对。
 > 导航：[返回文档索引](./README.md) · [配置字段完整语义](./02-configuration-and-tiers.md) · [构建细节](./08-build-test-install-and-operations.md)
 
@@ -44,7 +44,7 @@
 - **真实挂载位置**：`conversation.composer.dock`（输入框 composer 下方的 dock 容器 `[data-composer-dock]`），`id: "active-compression#dock"`，`order: 100`，locale `contextDock`（`src/client/acc-dock.ts:1026-1035`）。
   - **不是右侧会话面板**：全仓 `src/` 没有注册 `conversation.session.panel.section` 或其他右侧面板 slot。上游 `v0.5.4+` 采用的 `conversation.session.panel.section` 右侧分栏在本分支没有采用。根 `README.md:108` 中“输入框右侧”的文字描述不够精确，应以 composer 下方 dock 行为准。
   - 设置项 `fieldOverrideOfficialDockHint` 的中文文案写的是“输入框下方显示压缩数据挂件”，与代码一致。
-- **命名残留**：`/context-dock/api` 路由前缀、`dock-host.ts` 里的 `name = "dsh-context-dock"`、`<style data-plugin-css="dsh-context-dock">` 与字典名 `contextDock` 都是早期把独立 `context-dock` 移植进 ACC 时留下的命名；本分支**不依赖**第三方 `context-dock` 插件。
+- **命名残留**：`/context-dock/api` 路由前缀、`dock-host.ts` 里的 `name = "dsh-context-dock"`、`<style data-plugin-css="dsh-context-dock">` 与字典名 `contextDock` 都是早期把独立 `context-dock` 移植进 ACC 时留下的命名；本分支**不依赖**第三方 `context-dock` 插件。另注意 `src/client/acc-dock.ts:1` 与 `src/dock-host.ts:1` 首行都带有 `// @ts-nocheck`（源码注释说明运行时行为由浏览器/host 夹具覆盖），加上 `src/tombstone.ts:1` 全仓共 **3 个** `@ts-nocheck` 文件，它们不受 `tsc` 类型检查约束，改动后必须跑 Vitest 与构建/浏览器运行验证。
 
 `overrideOfficialDock`（schema 默认 `true`，`src/config.ts:106`）的两层作用：
 
@@ -111,7 +111,7 @@
 #### 历史压缩记录列表（`.ctx-history`）
 
 - 数据源：`overview().rows` 按 `row.sessionId === 当前 sessionId` 过滤（`acc-dock.ts:919-921`）。
-- **无分页控件**：把过滤出的行全部渲染到 `.ctx-history` 容器内（`max-height: 412px` 内部纵向滚动）。分页只在[设置页历史表](#4-历史压缩记录分页accsettingsectiontsx)有。
+- **无分页控件**：把过滤出的行全部渲染到 `.ctx-history` 容器内（`max-height: 412px` 内部纵向滚动）。分页只在[设置页历史记录分页](#44-统计卡片与历史压缩记录分页)有。
 - 单条卡片（`HistoryEntry`，第 504–541 行）：
 
 | 部分 | 内容 |
@@ -196,7 +196,7 @@
 
 | 通道 | 载体 | 保存/生效方式 |
 |---|---|---|
-| 1. Preset 接管状态与压缩统计 | Typert Remote `activeCompression` 的 `overview()` / `setPresetsAccEnabled()` | 写入 profile 的 `cordis.patch.yml` 中各 Preset 的插件配置，Loader 实时重载（见 [1.3](#13-preset-接管开关的状态口径与生效条件)） |
+| 1. Preset 接管状态与压缩统计 | Typert Remote `activeCompression` 的 `overview()` / `setPresetsAccEnabled()` | 写入 profile 的 `cordis.patch.yml` 中各 Preset 的插件配置，Loader 实时重载（见 [4.3](#43-preset-接管开关的状态口径与生效条件)） |
 | 2. ACC 参数表单 | 浏览器服务 **`ctx.configForms`**（`src/client/config-form.ts`） | **手动点「保存」原子提交全部脏字段**（不是自动保存）；清空某字段或点「恢复继承值」发 `{ kind: 'clear' }` 清除该字段覆盖，回落到 schema/代码默认值；写入本插件在 `cordis.patch.yml` 中的 `config` |
 | 3. `overrideOfficialDock` 客户端表现 | `configStore` 快照订阅 | 随参数表单保存后，客户端挂件订阅自动响应是否渲染；Host 侧不受影响 |
 
@@ -237,7 +237,7 @@
 | 同上 | `summaryBudgetMax` | 数字 + `summaryBudgetMaxUnit` | 无（默认 percent 1） | 1 / 8 |
 | 同上 | `manifestRenderBudget` | 数字，静态单位 `tokens`（**无单位切换**） | 无（代码默认 8000） | 8000 / 8000 |
 | **③ 尾部保护区** `tail` | `tailTurns` | 数字，静态单位 `轮` | 无（默认 4） | 4 / 4 |
-| 同上 | `tailTokens` | 数字 + `tailTokensUnit` | 无（默认 percent 1，resolveConfig 下限保护） | 1 / 10 |
+| 同上 | `tailTokens` | 数字 + `tailTokensUnit` | 无（默认 percent 1；`resolveConfig` 仅 `??` 补默认值、**不做下限夹取**，下限 `0` 仅由 schema `min(0)` 约束） | 1 / 10 |
 | 同上 | `tailUserMessages` | 数字，静态单位 `条` | 无（默认 20） | 20 / 20 |
 | **④ 强制与守卫** `guard` | `milestoneSteps` | 数字，静态单位 `条`（**上游 v0.8.1 已删此键，本分支保留**） | 无（代码默认 10，profile 常显式设为 2） | 10 / 10 |
 | 同上 | `zoneLimitRatio` | 数字 + `zoneLimitUnit`（UI 按钮显示 `%`/`K`；`fixed` 时按 K tokens 换算） | 无（默认 percent 35） | 35 / 35 |
