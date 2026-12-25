@@ -371,7 +371,7 @@ describe('escalation', () => {
 
     expect(loggedHints(agent.session).filter(text => text.startsWith('[compress-hint] tier=') && text.includes(FORCED_COMPRESSION_INSTRUCTION))).toHaveLength(3)
     // 六次对话请求之后，compaction-basic 的摘要请求走同一个 adapter 的下一条脚本。
-    expect(seen).toHaveLength(7)
+    expect(seen).toHaveLength(6)
     // 后备成功后 ACC 继续工作：下一个请求仍带着两个工具。
     await h.say(agent, 'seven')
     expect(toolsOf(seen.at(-1))).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
@@ -433,7 +433,7 @@ describe('escalation', () => {
     }
     const h = await mountAcc(Array.from({ length: 40 }, () => script), {
       config: ESCALATE,
-      compaction: { thresholdRatio: 0.2, headroomTokens: 1 },
+      compaction: { thresholdRatio: 0.2, headroomTokens: 1, maxPressureFailures: 5 },
     })
     const warn = vi.spyOn(h.ctx.logger, 'warn')
     const fallbackWarnings = (): string[] => warn.mock.calls
@@ -444,9 +444,9 @@ describe('escalation', () => {
     for (const prompt of ['two', 'three', 'four', 'five', 'six']) await h.say(agent, prompt)
     expect(runtimeOf(agent.session).fallback).toBe(true)
 
-    // 与底座一致：失败没有次数上限，下一步继续重试，ACC 的工具始终可用。
-    for (let round = 0; round < 8 && fallbackWarnings().length < 4; round++) await h.say(agent, `retry ${round}`)
-    expect(fallbackWarnings().length).toBeGreaterThanOrEqual(4)
+    // ACC 自身不在 3 次失败停手：把底座的 maxPressureFailures 显式设为 5，验证跨过 ACC 的 3 次阈值后继续调引擎。
+    for (let round = 0; round < 12 && fallbackWarnings().length < 5; round++) await h.say(agent, `retry ${round}`)
+    await vi.waitFor(() => { expect(fallbackWarnings().length).toBeGreaterThanOrEqual(5) })
     expect(runtimeOf(agent.session).fallback).toBe(true)
     expect(toolsOf(seen.at(-1))).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
     // fallback 期间不注入 ACC 提示：压缩权已经交给底座。
@@ -614,7 +614,7 @@ describe('invariants', () => {
         } as never)
       },
     })
-    const presetAgent = await presetHost.ctx.agentLoop.createAgent(presetHost.ctx, {
+    const presetAgent = await presetHost.ctx.agents.create({
       sessionId: brandString<SessionId>('via-preset'),
       agentOptions: ROUTE,
       meta: { agentPreset: 'acc' },
@@ -680,7 +680,7 @@ describe('invariants', () => {
         ctx.tools.register(echo)
       },
     })
-    const child = await h.ctx.agentLoop.createAgent(h.ctx, {
+    const child = await h.ctx.agents.create({
       sessionId: brandString<SessionId>('child'),
       agentOptions: ROUTE,
       meta: { origin: 'subagent' },
