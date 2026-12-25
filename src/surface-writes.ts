@@ -31,6 +31,10 @@ export interface AccWritePlan {
   compressedTokens: number
   /** 强压缩被替换掉的旧摘要节点 token 之和。 */
   supersededTokens: number
+  /** 按前后投影消息精确计价的净 token 回收（可为负：摘要信封比删掉的短内容更大时上下文略增）。 */
+  reclaimedTokens: number
+  /** 附加在摘要里的归档区间索引 UTF-8 字节数。 */
+  archiveIndexBytes: number
 }
 
 /** 摘要节点里放在模型正文之前的一句说明。 */
@@ -124,6 +128,61 @@ function removedSpans(
   return spans
 }
 
+/** 归档索引最多占用约 6K 字符；超出明确披露未列出的 ID 数。 */
+const ARCHIVE_INDEX_MAX_CHARS = 6_000
+
+/**
+ * 把正整数 ID 排序去重后压缩为连续闭区间文本（如 `1-7, 9`）。
+ * @param ids - 归档 ID 列表。
+ * @returns 区间字符串。
+ */
+export function formatArchiveIdRanges(ids: readonly number[]): string {
+  const unique = [...new Set(ids.filter(id => Number.isInteger(id) && id > 0))].sort((a, b) => a - b)
+  const parts: string[] = []
+  for (let index = 0; index < unique.length;) {
+    const start = unique[index]!
+    let end = start
+    while (index + 1 < unique.length && unique[index + 1] === end + 1) {
+      index++
+      end = unique[index]!
+    }
+    parts.push(start === end ? `${start}` : `${start}-${end}`)
+    index++
+  }
+  return parts.join(', ')
+}
+
+/**
+ * 渲染被移除工具结果的紧凑账本索引；保留在 surface 上的残桩自身仍带编号，无需重复列。
+ * @param ids - 本次从 surface 移除且可恢复的账本 ID。
+ * @returns Markdown 段落；无 ID 时为空串。
+ */
+export function renderArchiveIndex(ids: readonly number[]): string {
+  const unique = [...new Set(ids.filter(id => Number.isInteger(id) && id > 0))].sort((a, b) => a - b)
+  if (unique.length === 0) return ''
+  const header = '## Folded archive index (host-derived)\n\n'
+    + 'Folded tool results remain recoverable in the local archive. Ranges are inclusive (`1-7` means IDs 1 through 7). '
+    + 'Open one by ID with `read_archived_tool {"id":N}`, or locate entries with `search_archived_tools`. '
+    + 'Original tool text is preserved in the local ledger.\n\nArchive IDs: '
+  const items = formatArchiveIdRanges(unique).split(', ')
+  const kept: string[] = []
+  let keptCount = 0
+  for (const item of items) {
+    const dash = item.indexOf('-')
+    const span = dash < 0 ? 1 : Number(item.slice(dash + 1)) - Number(item.slice(0, dash)) + 1
+    const candidate = [...kept, item].join(', ')
+    // 预留截断说明的字符预算，确保最终字符串仍严格受上限约束。
+    if (`${header}${candidate}`.length + 140 > ARCHIVE_INDEX_MAX_CHARS) break
+    kept.push(item)
+    keptCount += span
+  }
+  const omitted = unique.length - keptCount
+  const suffix = omitted > 0
+    ? `\n[Archive index truncated: ${omitted} archived id(s) omitted here; use search_archived_tools to locate them.]`
+    : ''
+  return `${header}${kept.join(', ')}${suffix}`
+}
+
 /**
  * 一次压缩的写入计划。
  * @param view - 本次压缩之前的块视图。
@@ -137,6 +196,7 @@ function removedSpans(
  * @param tokensBefore - 压缩前的请求总量。
  * @param pricing - 启发式计价。
  * @param toolStubTexts - 可选的按 seq 指定的工具结果墓碑文本；缺省使用 ACC 通用残桩。
+ * @param archiveIds - 本次已写入本地账本的“结果节点 seq → 账本 ID”，用于整组移除时生成摘要索引。
  * @returns 声明数据、待提交的事件序列与被压块。
  */
 export function planWrites(
@@ -151,6 +211,7 @@ export function planWrites(
   tokensBefore: number,
   pricing: AccPricing,
   toolStubTexts?: ReadonlyMap<number, string>,
+  archiveIds?: ReadonlyMap<number, number>,
 ): AccWritePlan {
   const strong = method === 'strong'
   const targets = new Set(compressed)
@@ -166,9 +227,13 @@ export function planWrites(
   }
 
   // 第一遍决定哪些调用方整条移除：删完只剩工具调用，且这些调用回答的结果全部离开 surface。
-  // 部分结果被压、部分保留的调用方必须留下，被压的结果换成残桩。
+  // 部分结果被压、部分保留的调用方必须留下，被压的结果换成残桩以保持宿主工具配对。
+  // 非保护区的旧残桩允许随整组一起清掉；只要组内有一个 live 结果留下，该组旧残桩就不动。
   const callersToRemove = new Set<SessionSeq>()
   const knownCalls = new Set<string>()
+  const protectedSeqs = new Set(
+    view.entries.filter((_, index) => view.protectedIndices.has(index)).map(entry => entry.node.seq),
+  )
   for (const entry of view.entries) {
     if (entry.message.role !== 'assistant') continue
     for (const block of entry.message.content) {
@@ -180,9 +245,10 @@ export function planWrites(
     const resultsLeave = entry.message.content.every((block) => {
       if (block.type !== 'tool-call') return true
       const result = resultsByCall.get(block.id)
-      // 没有结果节点的调用（源视图里的配对缺口）没有东西需要留下。
-      // 有自定义无损墓碑的结果必须留下调用与墓碑（不能整对移除，否则模型看不到账本编号）。
-      return result === undefined || (result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part))) && toolStubTexts?.has(result.node.seq) !== true)
+      // 显式目标按 targets 处理；顺手清理旧残桩时，不动保护集合里的残桩，避免打破保护尾。
+      if (result === undefined) return true
+      if (result.node.stub) return !protectedSeqs.has(result.node.seq)
+      return result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
     })
     if (rest.every(block => block.type === 'tool-call') && resultsLeave) callersToRemove.add(entry.node.seq)
   }
@@ -216,17 +282,19 @@ export function planWrites(
       continue
     }
     if (entry.message.role === 'tool') {
-      // 调用方留下的结果不置空，换成残桩，调用与结果仍然成对；没有调用方的结果
-      // （源视图里的配对缺口）没有调用需要配对，照常整节点移除。
-      if (dropped.length > 0) {
-        if (toolStubTexts?.has(entry.node.seq) === true) stubbed.push({ node: entry.node, message: entry.message })
-        else if (removed.has(entry.node.seq) || !knownCalls.has(entry.message.toolCallId)) removed.add(entry.node.seq)
-        else stubbed.push({ node: entry.node, message: entry.message })
-      }
+      // 已随整组调用方移除的结果不能再塞进残桩，否则会把已删节点换成残桩而破坏配对。
+      if (removed.has(entry.node.seq) || dropped.length === 0) continue
+      // 调用方留下的结果不置空，换成残桩；孤儿结果照常整节点移除。
+      if (!knownCalls.has(entry.message.toolCallId)) removed.add(entry.node.seq)
+      else stubbed.push({ node: entry.node, message: entry.message })
       continue
     }
+    // acc-hint 永不作为候选，但含完整清单的长提示若跨多次压缩留存会越积越多：每次压缩清掉全部旧 hint。
+    // 下一 pre-step 会生成新的提示；压缩期间当前 hint 已完成传达强压清单的任务。
+    const sourceKind = (entry.message.source as { kind?: string } | undefined)?.kind
+    const isHint = entry.message.role !== 'system' && sourceKind === 'acc-hint'
     // 冻结区里不持有块的节点（旧摘要、提示、原生检查点）整节点移除；system 节点不动。
-    if (dropped.length > 0 || (inFrozen && entry.blocks.length === 0 && entry.message.role !== 'system')) {
+    if (dropped.length > 0 || isHint || (inFrozen && entry.blocks.length === 0 && entry.message.role !== 'system')) {
       removed.add(entry.node.seq)
       if (entry.summary) {
         supersedes.push(entry.node.seq)
@@ -234,6 +302,21 @@ export function planWrites(
       }
     }
   }
+
+  const removedArchiveIds = new Set<number>()
+  for (const entry of view.entries) {
+    if (entry.message.role !== 'tool' || !removed.has(entry.node.seq)) continue
+    const mapped = archiveIds?.get(entry.node.seq)
+    if (mapped !== undefined) removedArchiveIds.add(mapped)
+    const text = entry.message.content.map(block => block.type === 'text' ? block.text : '').join('')
+    // 只从残桩或已知外置指针提取旧 ID，避免把普通工具正文里碰巧出现的 #数字 当成账本 ID。
+    if (!entry.node.stub && !text.startsWith('[已归档]') && !text.includes('archive #')) continue
+    for (const match of text.matchAll(/\[已归档\]\s+#(\d+)/g)) removedArchiveIds.add(Number(match[1]))
+    for (const match of text.matchAll(/(?:^|\s)archive\s+#(\d+)/g)) removedArchiveIds.add(Number(match[1]))
+  }
+  const archiveIndex = renderArchiveIndex([...removedArchiveIds])
+  const archiveIndexBytes = Buffer.byteLength(archiveIndex, 'utf8')
+  const fullBody = [body.trim(), archiveIndex].filter(section => section !== '').join('\n\n')
 
   // 摘要宿主是本次第一个被整体移除的节点：摘要落在它的位置，它之前的内容从此不再变化。
   const host = fold.nodes.find(node => removed.has(node.seq))
@@ -255,11 +338,39 @@ export function planWrites(
   const text = [
     `<acc-summary depth="${depth}" method="${method}" blocks="${compressedBlocks.length}" tokens="${tokens}">`,
     CHECKPOINT_PREAMBLE,
-    body.trim(),
+    fullBody,
     '</acc-summary>',
   ].join('\n')
   const summaryTokens = pricing.text(text)
-  const stubTokens = stubbed.reduce((sum, stub) => sum + pricing.text(toolStubTexts?.get(stub.node.seq) ?? STUB_RESULT_TEXT), 0)
+  const source: MessageSourceMap['acc-summary'] = { kind: 'acc-summary', depth, method }
+  if (forced) source.forced = true
+  const summary = createUserMessage({ content: [{ type: 'text', text }], source })
+
+  // 按前后投影消息逐条差计价，覆盖非块节点清理、空壳删除、消息重写、残桩与新摘要全部变化。
+  const rewriteBySeq = new Map(rewrites.map(rewrite => [rewrite.seq, rewrite]))
+  const stubTextBySeq = new Map(stubbed.map(stub => [stub.node.seq, toolStubTexts?.get(stub.node.seq) ?? STUB_RESULT_TEXT]))
+  let beforeLiveTokens = 0
+  let afterLiveTokens = 0
+  for (const entry of view.entries) {
+    beforeLiveTokens += entry.tokens
+    if (removed.has(entry.node.seq)) continue
+    const stubText = stubTextBySeq.get(entry.node.seq)
+    if (stubText !== undefined) {
+      afterLiveTokens += pricing.message({ ...entry.message, content: [{ type: 'text', text: stubText }] })
+      continue
+    }
+    const rewrite = rewriteBySeq.get(entry.node.seq)
+    if (rewrite !== undefined) {
+      const nextContent = remainingBlocks(entry.message, rewrite.dropReasoning, rewrite.dropText)
+      if (nextContent.length > 0) afterLiveTokens += pricing.message({ ...entry.message, content: nextContent })
+      continue
+    }
+    afterLiveTokens += entry.tokens
+  }
+  afterLiveTokens += pricing.message(summary)
+  const netDelta = beforeLiveTokens - afterLiveTokens
+  const reclaimedTokens = Math.round(netDelta)
+  const tokensAfter = Math.max(0, Math.round(tokensBefore - reclaimedTokens))
   const data: AccCompressData = {
     hostSeq,
     voidedRanges: spans.map(span => span.range),
@@ -276,14 +387,11 @@ export function planWrites(
     degradedAppend: hostSeq === null,
     depth,
     tokensBefore,
-    tokensAfter: Math.max(0, tokensBefore - tokens - supersededTokens + summaryTokens + stubTokens),
+    tokensAfter,
     summaryTokens,
     supersedes,
   }
-  const source: MessageSourceMap['acc-summary'] = { kind: 'acc-summary', depth, method }
-  if (forced) source.forced = true
   const inputs: SessionEventInput[] = []
-  const summary = createUserMessage({ content: [{ type: 'text', text }], source })
   if (hostSeq === null) {
     inputs.push(['user/message', summary, { surfaceOp: 'append' }])
   } else {
@@ -318,5 +426,5 @@ export function planWrites(
       { surfaceOp: { op: 'replace', startSeq: stub.node.seq, endSeq: stub.node.seq }, sourceEventSeqs: [stub.node.seq] },
     ])
   }
-  return { data, inputs, compressed: compressedBlocks, compressedTokens: tokens, supersededTokens }
+  return { data, inputs, compressed: compressedBlocks, compressedTokens: tokens, supersededTokens, reclaimedTokens, archiveIndexBytes }
 }

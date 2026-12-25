@@ -50,6 +50,15 @@ function summaryText(depth: number, method: string, blocks: number, tokens: numb
   return `<acc-summary depth="${depth}" method="${method}" blocks="${blocks}" tokens="${tokens}">\n${CHECKPOINT_PREAMBLE}\n${body}\n</acc-summary>`
 }
 
+function messageTokens(session: Session): number {
+  return session.deriveMessages().reduce((sum, message) => sum + pricing.message(message), 0)
+}
+
+function expectExactTokensAfter(session: Session, beforeMessageTokens: number, tokensBefore: number, result: AccWritePlan): void {
+  const afterMessageTokens = messageTokens(session)
+  expect(result.data.tokensAfter).toBe(Math.max(0, Math.round(tokensBefore - (beforeMessageTokens - afterMessageTokens))))
+}
+
 /** 模型可见的消息轮廓：角色加内容块类型。 */
 function outline(session: Session): string[] {
   return session.deriveMessages().map(message => `${message.role}:${message.content.map(block => block.type).join('+')}`)
@@ -83,6 +92,7 @@ describe('planWrites', () => {
   it('places the summary on the first removed node and voids the other removed nodes', () => {
     const session = three()
     // 事件 seq：system 0；turn 1 的输入 2、回复 4；turn 3 的输入 14。
+    const beforeTokens = messageTokens(session)
     const result = plan(session, ['2', '4#t', '14'])
     expect(result.data).toMatchObject({
       hostSeq: 2,
@@ -95,12 +105,12 @@ describe('planWrites', () => {
       degradedAppend: false,
       depth: 1,
       tokensBefore: 5_000,
-      tokensAfter: Math.max(0, 5_000 - result.compressedTokens + result.data.summaryTokens),
       supersedes: [],
     })
     expect(result.compressed.map(block => block.ref.part)).toEqual(['user', 'text', 'user'])
     expect(result.inputs.map(input => input[0])).toEqual(['user/message', 'developer/message', 'developer/message'])
     commit(session, result)
+    expectExactTokensAfter(session, beforeTokens, 5_000, result)
     expect(outline(session)).toEqual(['system:text', 'user:text', 'user:text', 'assistant:text', 'assistant:text'])
     expect(session.deriveMessages()[1]?.content).toEqual([{ type: 'text', text: summaryText(1, 'normal', 3, result.compressedTokens) }])
     expect(summarySource(session)).toEqual({ kind: 'acc-summary', depth: 1, method: 'normal' })
@@ -240,15 +250,16 @@ describe('planWrites', () => {
     writeSystem(session)
     writeTurn(session, 1, { prompt: 'one', reasoning: 'think', text: 'say', tools: [['read', 'a']] })
     const result = plan(session, ['4#r'], { tokensBefore: 0 })
+    const beforeTokens = messageTokens(session)
     expect(result.data).toMatchObject({
       hostSeq: null,
       voidedRanges: [],
       degradedAppend: true,
-      tokensAfter: result.data.summaryTokens - result.compressedTokens,
     })
     expect(result.inputs).toHaveLength(1)
     expect(result.inputs[0]?.[2]).toEqual({ surfaceOp: 'append' })
     commit(session, result)
+    expectExactTokensAfter(session, beforeTokens, 0, result)
     expect(outline(session).slice(-2)).toEqual(['tool:text', 'user:text'])
     expect(session.surface.nodes.at(-1)).toBe(10)
     expect(foldOf(session)).toMatchObject({ broken: false, expect: 0 })
@@ -297,6 +308,7 @@ describe('planWrites', () => {
     writeTurn(session, 3, { prompt: 'three', text: 'reply three' })
     const beforeView = viewOf(session)
     const result = plan(session, ['18', '20#t'], { method: 'strong' })
+    const beforeTokens = messageTokens(session)
     expect(result.supersededTokens).toBe(beforeView.zoneTokens)
     expect(result.supersededTokens).toBeGreaterThan(0)
     expect(result.data).toMatchObject({
@@ -307,9 +319,9 @@ describe('planWrites', () => {
       depth: 2,
       degradedAppend: false,
       compressedBlockIds: ['2', '4#t', '18', '20#t'],
-      tokensAfter: Math.max(0, 5_000 - result.compressedTokens - result.supersededTokens + result.data.summaryTokens),
     })
     commit(session, result)
+    expectExactTokensAfter(session, beforeTokens, 5_000, result)
     expect(outline(session)).toEqual(['system:text', 'user:text'])
     expect(session.deriveMessages()[1]?.content).toEqual([{
       type: 'text',

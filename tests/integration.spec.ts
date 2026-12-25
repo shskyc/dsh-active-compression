@@ -92,6 +92,13 @@ function hintsOf(session: Session): string[] {
   return textsOf(session.deriveMessages().filter(message => message.role === 'user' && message.source.kind === 'acc-hint'))
 }
 
+/** 原始事件日志里曾注入过的全部 ACC 提示（包含压缩后已从 surface 清掉的提示）。 */
+function emittedHintsOf(session: Session): string[] {
+  return session.snapshotEvents()
+    .filter(event => event.type === 'user/message' && event.data.source.kind === 'acc-hint')
+    .map(event => event.type === 'user/message' ? event.data.content.map(block => block.type === 'text' ? block.text : '').join('') : '')
+}
+
 /** 某次请求携带的工具名。 */
 function toolsOf(request: GenerateOptions | undefined): string[] {
   return (request?.tools ?? []).map(tool => tool.name)
@@ -305,14 +312,19 @@ describe('escalation', () => {
     await h.say(agent, 'still here')
     await h.say(agent, 'now')
 
-    const hints = hintsOf(agent.session)
-    // 通牒两条（提示与清单）；每个强制 step 各两条，压缩成功后的请求不再注入。
-    expect(hints).toHaveLength(12)
+    const hints = emittedHintsOf(agent.session)
+    // 原始日志中持久化提示：压缩前共 8 条（L3 通牒 2 条 + 3 个强制 step 各 2 条），
+    // 强压成功后任务仍在 L2，后续正常回合再注入 2 条非强制提示。
+    expect(hints).toHaveLength(10)
     expect(hints[0]).toContain('tier=L3')
     expect(hints[2]).toContain(FORCED_COMPRESSION_INSTRUCTION)
     expect(hints[3]).toMatch(/^\[context-status\] tier=/)
     expect(hints[4]).toContain(FORCED_COMPRESSION_INSTRUCTION)
     expect(hints[6]).toContain(FORCED_COMPRESSION_INSTRUCTION)
+    expect(hints[8]).not.toContain(FORCED_COMPRESSION_INSTRUCTION)
+    expect(hints[9]).not.toContain(FORCED_COMPRESSION_INSTRUCTION)
+    // 压缩前 8 条 hint 全部在强压提交时清掉；surface 只保留压缩完成后新注入的 2 条。
+    expect(hintsOf(agent.session)).toEqual(hints.slice(8))
     const [first, compress, second] = callsOf(agent.session)
     expect(first).toMatchObject({ callId: 'e1', code: 'ACC_FORCED_ROUND' })
     expect(first?.text).toContain('Level-3 forced round')

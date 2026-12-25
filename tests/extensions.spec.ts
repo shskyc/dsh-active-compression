@@ -55,8 +55,13 @@ describe('lossless tool archive (Plan B)', () => {
     expect(record?.data).toMatchObject({ archivedToolCount: 1, archivedRawBytes: Buffer.byteLength(raw, 'utf8'), archivedTombBytes: expect.any(Number) })
     expect((record?.data as { archivedTombBytes?: number }).archivedTombBytes).toBeGreaterThan(0)
     expect((record?.data as { archivedTombBytes?: number }).archivedTombBytes!).toBeLessThan(Buffer.byteLength(raw, 'utf8'))
-    const toolMessages = session.deriveMessages().filter(message => message.role === 'tool')
-    expect(toolMessages.some(message => message.content.some(block => block.type === 'text' && block.text.startsWith(`[已归档] #${rows[0]!.id} bash`)))).toBe(true)
+    // 纯工具调用组整组离开 surface 后，编号收敛进摘要索引；原文仍可从账本按 ID 逐字节恢复。
+    const summaryText = session.deriveMessages()
+      .filter(message => message.source.kind === 'acc-summary')
+      .map(message => message.content.map(block => block.type === 'text' ? block.text : '').join(''))
+      .join('\n')
+    expect(summaryText).toContain('Folded archive index')
+    expect(summaryText).toContain(`Archive IDs: ${rows[0]!.id}`)
   })
 
   it('deduplicates identical raw text in one session and returns the same ledger id', () => {

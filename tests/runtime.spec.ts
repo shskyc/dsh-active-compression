@@ -5,6 +5,7 @@ import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { z } from 'zod'
 import { paramsFor, resolveConfig, type Config, type ResolvedConfig } from '../src/config.ts'
 import { AccCompactionError } from '../src/error.ts'
+import { pricing } from '../src/measure.ts'
 import { computeRoundPlan, computeSummaryBudget } from '../src/plan.ts'
 import { ACC_COMPRESS_RECORD_TYPE, accCompressDataSchema } from '../src/projection.ts'
 import {
@@ -438,7 +439,9 @@ describe('compressContext', () => {
       'folded',
       false,
     )))
-    expect(warned).toMatchObject({ countedAsSuccess: false, warning: `compressed ${FOLDED_TOKENS} tokens is under minCompress 2000; allowed with warning at L2 tier.` })
+    const netReclaimed = lowSnapshot.total - (warned.projectedTokensAfter as number)
+    expect(netReclaimed).toBeGreaterThan(0)
+    expect(warned).toMatchObject({ countedAsSuccess: false, warning: `compressed ${netReclaimed} tokens is under minCompress 2000; allowed with warning at L2 tier.` })
     expect(low.runtime.compressedThisStep).toBe(false)
 
     const high = fixture({ minCompress: 2_000 })
@@ -532,6 +535,7 @@ describe('compressContext', () => {
     expect(oldZoneTokens).toBeGreaterThanOrEqual(200)
     armed(snapshot, runtime)
     runtime.forced = true
+    const beforeMessageTokens = session.deriveMessages().reduce((sum, message) => sum + pricing.message(message), 0)
     // 全部当前候选进 keep，强压缩纯重置只折叠旧摘要。
     const text = compressContext(
       session,
@@ -552,8 +556,9 @@ describe('compressContext', () => {
       forced: true,
       compressed: { blocks: 0, tokens: 0 },
       countedAsSuccess: true,
-      projectedTokensAfter: 3_000 - oldZoneTokens + accCompressDataSchema.parse(record.data).summaryTokens,
+      projectedTokensAfter: Math.max(0, Math.round(3_000 - (beforeMessageTokens - session.deriveMessages().reduce((sum, message) => sum + pricing.message(message), 0)))),
     })
+    expect(accCompressDataSchema.parse(record.data).tokensAfter).toBe(result.projectedTokensAfter)
     expect(runtime.forced).toBe(false)
   })
 

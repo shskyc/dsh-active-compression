@@ -43,8 +43,10 @@ function archiveTargetTools(
   view: AccView,
   compressed: ReadonlySet<string>,
   strong: boolean,
-): { stubs: Map<number, string>; count: number; rawBytes: number; tombBytes: number } {
+): { stubs: Map<number, string>; archiveIds: Map<number, number>; count: number; rawBytes: number; tombBytes: number } {
   const out = new Map<number, string>()
+  const archiveIds = new Map<number, number>()
+  const newIds = new Set<number>()
   let rawBytes = 0
   let tombBytes = 0
   const callNames = new Map<string, string>()
@@ -64,6 +66,8 @@ function archiveTargetTools(
     // 摄取时已外置的指针本身不是新的原始工具输出；保留其恢复 ID，供后续折叠继续指回原件。
     if (isAccExternalizedText(text)) {
       out.set(entry.node.seq, text)
+      const match = /(?:^|\s)archive\s+#(\d+)/.exec(text)
+      if (match !== null) archiveIds.set(entry.node.seq, Number(match[1]))
       continue
     }
     const archived = archiveToolText(store, {
@@ -72,13 +76,18 @@ function archiveTargetTools(
       callId: entry.message.toolCallId,
       text,
     })
+    archiveIds.set(entry.node.seq, archived.id)
+    if (!newIds.has(archived.id)) {
+      newIds.add(archived.id)
+      rawBytes += Buffer.byteLength(text, 'utf8')
+    }
     if (archived.tomb.length < text.length) {
       out.set(entry.node.seq, archived.tomb)
-      rawBytes += Buffer.byteLength(text, 'utf8')
       tombBytes += Buffer.byteLength(archived.tomb, 'utf8')
     }
   }
-  return { stubs: out, count: out.size, rawBytes, tombBytes }
+  // count 表示本次归档的新唯一账本 ID 数（部分保留组仍会带墓碑留在 surface，已整组移除的则进入摘要索引）。
+  return { stubs: out, archiveIds, count: newIds.size, rawBytes, tombBytes }
 }
 
 /** 当轮清单：`context_status` 最近一次返回的候选块。 */
@@ -322,9 +331,11 @@ export function compressContext(
     throw new AccCompactionError('summary must not be empty.', 'ACC_EMPTY_SUMMARY')
   }
   const keptNumbers = new Set(kept.map(block => block.number))
-  const compressed = manifest.blocks.filter(block => !keptNumbers.has(block.number))
-  const compressedTokens = compressed.reduce((sum, block) => sum + block.tokens, 0)
   const method = forced ? 'strong' : snapshot.plan.method
+  // normal 只处理当轮 manifest；strong/forced 处理全部非 keep 候选，避免被 manifestRenderBudget 限制在一页。
+  const selectionUniverse = method === 'strong' ? view.candidates : manifest.blocks
+  const compressed = selectionUniverse.filter(block => !keptNumbers.has(block.number))
+  const compressedTokens = compressed.reduce((sum, block) => sum + block.tokens, 0)
   if (options.preparedHandoff !== undefined) {
     if (method !== 'normal') {
       throw new AccCompactionError(
@@ -403,7 +414,7 @@ export function compressContext(
   const plan = planWrites(
     view,
     fold,
-    manifest.blocks,
+    selectionUniverse,
     new Set(compressed.map(block => blockId(block.ref.seq, block.ref.part))),
     method,
     forced,
@@ -412,11 +423,18 @@ export function compressContext(
     snapshot.total,
     pricing,
     toolStubTexts,
+    archiveBatch?.archiveIds,
   )
   if (archiveBatch !== undefined && archiveBatch.count > 0) {
+    const keptStubIds = new Set<number>(plan.data.stubbedResults.map(Number))
+    let survivingStubBytes = 0
+    for (const [seq, text] of archiveBatch.stubs) {
+      if (keptStubIds.has(seq)) survivingStubBytes += Buffer.byteLength(text, 'utf8')
+    }
     plan.data.archivedToolCount = archiveBatch.count
     plan.data.archivedRawBytes = archiveBatch.rawBytes
-    plan.data.archivedTombBytes = archiveBatch.tombBytes
+    // 已随整组移除的新归档由摘要区间索引代表；仍留在保护/部分保留组的残桩直接可见。
+    plan.data.archivedTombBytes = plan.archiveIndexBytes + survivingStubBytes
   }
   const record: AccCompressData = {
     ...plan.data,
@@ -438,12 +456,14 @@ export function compressContext(
   manifest.consumed = true
   runtime.hintCount = 0
   runtime.lastStatusTokens = null
-  const reclaimedTokens = plan.compressedTokens + plan.supersededTokens
+  const reclaimedTokens = plan.reclaimedTokens
   const projectedAfter = plan.data.tokensAfter
   const afterTier = computeTier(projectedAfter, params)
-  const manifestTokens = manifest.blocks.reduce((sum, block) => sum + block.tokens, 0)
+  const selectionTokens = selectionUniverse.reduce((sum, block) => sum + block.tokens, 0)
+  const grossFoldedTokens = plan.compressedTokens + plan.supersededTokens
   // 渲染预算可能让整张清单都不到 minCompress；压后回到激活线以下也不必再压。
-  const countedAsSuccess = reclaimedTokens >= Math.min(params.minCompress, manifestTokens)
+  // minCompress 衡量本次折叠工作规模（毛块量+被替换旧摘要），避免新摘要/残桩净开销改变阈值语义。
+  const countedAsSuccess = grossFoldedTokens >= Math.min(params.minCompress, selectionTokens)
     || afterTier === 'none'
   if (countedAsSuccess) {
     runtime.compressedThisStep = true

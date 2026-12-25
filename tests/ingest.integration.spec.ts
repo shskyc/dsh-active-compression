@@ -164,8 +164,13 @@ describe('later compaction preserves an already-ingested pointer', () => {
     const rows = store.db.prepare('SELECT id, reason FROM ledger').all() as Array<Record<string, unknown>>
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ id: externalized.archiveId, reason: 'acc-ingest' })
-    const toolMessages = session.deriveMessages().filter(message => message.role === 'tool')
-    expect(toolMessages.some(message => resultText(message).startsWith(ACC_INGEST_MARKER))).toBe(true)
+    // 纯调用组整组折叠后外置指针不再滞留 surface，但其 archive ID 进入摘要区间索引。
+    const summaryText = session.deriveMessages()
+      .filter(message => message.source.kind === 'acc-summary')
+      .map(message => resultText(message))
+      .join('\n')
+    expect(summaryText).toContain('Folded archive index')
+    expect(summaryText).toContain(`${externalized.archiveId}`)
     expect(readArchivedTool(externalized.archiveId, store)?.text).toBe(rawJson)
   })
 })
