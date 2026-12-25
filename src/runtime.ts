@@ -294,6 +294,22 @@ export function compressContext(
   if (manifest.consumed) {
     throw new AccCompactionError('This round\'s manifest is already consumed; call context_status for the next round\'s manifest.', 'ACC_MANIFEST_CONSUMED')
   }
+  const method = forced ? 'strong' : snapshot.plan.method
+  if (method === 'normal') {
+    // normal 按固定的 manifest.blocks 压缩：提交前必须确认这些块在当前视图里仍是可压候选，
+    // 防止上下文推进或保护区热调后清单块已进入尾部保护区却被旧清单压掉。
+    const candidateByNumber = new Map(view.candidates.map(block => [block.number, block]))
+    const stale = manifest.blocks.filter((block) => {
+      const live = candidateByNumber.get(block.number)
+      return live === undefined || live.ref.seq !== block.ref.seq || live.ref.part !== block.ref.part
+    }).map(block => `b${block.number}`)
+    if (stale.length > 0) {
+      throw new AccCompactionError(
+        `Stale compression manifest: ${stale.join(', ')} are no longer compressible candidates (e.g. now in the protected tail). Call context_status to refresh the manifest, then retry compress_context.`,
+        'ACC_MANIFEST_STALE',
+      )
+    }
+  }
   const byNumber = new Map(view.blocks.map(block => [block.number, block]))
   const protectedNumbers = new Set(view.protectedBlocks.map(block => block.number))
   const kept: AccBlock[] = []
@@ -331,7 +347,6 @@ export function compressContext(
     throw new AccCompactionError('summary must not be empty.', 'ACC_EMPTY_SUMMARY')
   }
   const keptNumbers = new Set(kept.map(block => block.number))
-  const method = forced ? 'strong' : snapshot.plan.method
   // normal 只处理当轮 manifest；strong/forced 处理全部非 keep 候选，避免被 manifestRenderBudget 限制在一页。
   const selectionUniverse = method === 'strong' ? view.candidates : manifest.blocks
   const compressed = selectionUniverse.filter(block => !keptNumbers.has(block.number))

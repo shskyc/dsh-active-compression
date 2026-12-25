@@ -332,7 +332,7 @@ describe('planWrites', () => {
     expect(foldOf(session)).toMatchObject({ broken: false, expect: 0 })
   })
 
-  it('removes a caller whose call has no result node to take along', () => {
+  it('keeps a caller whose result node has not landed instead of removing the call', () => {
     const session = createSession('orphan-call')
     writeSystem(session)
     writeTurn(session, 1, { prompt: 'one', text: 'say', tools: [['read', 'a']] })
@@ -357,7 +357,14 @@ describe('planWrites', () => {
       0,
       pricing,
     )
-    expect(result.data).toMatchObject({ hostSeq: 4, voidedRanges: [], stubbedResults: [], rewrites: [], degradedAppend: false })
+    // 无结果节点的调用不能当成“结果已离开”整删（并发工具可能尚未返回结果）；最多改写其文本块，调用保留。
+    expect(result.data).toMatchObject({
+      hostSeq: null,
+      voidedRanges: [],
+      stubbedResults: [],
+      rewrites: [{ seq: 4, dropReasoning: false, dropText: true }],
+      degradedAppend: true,
+    })
   })
 
   it('voids an orphaned result without rewriting a caller', () => {

@@ -126,7 +126,39 @@ function runStatus(exec: ToolRunContext, deps: AccToolDeps): string {
  * @param args - 要保留的块短号与摘要正文。
  * @returns 提交结果的 JSON 文本。
  */
+/**
+ * 判断当前 compress_context 是否嵌套或与同一步其他工具并行调用。
+ * 与 context_status 暴露的清单一一对应：并发时另一个调用可能已经改写清单或正在写 surface。
+ * @param exec - 工具执行描述（含 callId 与可选 parent/rootCallId）。
+ * @param session - 当前会话。
+ * @returns 非空拒绝原因；允许单独执行时为 undefined。
+ */
+export function concurrentCompressReason(
+  exec: { readonly callId: string; readonly parent?: unknown; readonly rootCallId?: string },
+  session: Session,
+): string | undefined {
+  if (exec.parent !== undefined || (exec.rootCallId !== undefined && exec.rootCallId !== exec.callId)) {
+    return 'compress_context must be called directly and alone, not inside a nested program. Retry calling only compress_context.'
+  }
+  const messages = session.deriveMessages()
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!
+    if (message.role !== 'assistant') continue
+    if (!message.content.some(block => block.type === 'tool-call' && block.id === exec.callId)) continue
+    const toolCallCount = message.content.filter(block => block.type === 'tool-call').length
+    if (toolCallCount > 1) {
+      return 'compress_context must be called alone (not alongside other tool calls in the same assistant step). Retry calling only compress_context.'
+    }
+    return undefined
+  }
+  return undefined
+}
+
 function runCompress(exec: ToolRunContext, deps: AccToolDeps, args: { keep: string[]; summary?: string; usePrepared?: boolean }): string {
+  if (exec.agent !== undefined) {
+    const reason = concurrentCompressReason(exec, exec.agent.session)
+    if (reason !== undefined) throw new AccCompactionError(reason, 'ACC_CONCURRENT_COMPRESS')
+  }
   const { session, fold, runtime, snapshot } = scopeOf(exec, deps)
   if (snapshot.plan.tier === 'none' && !runtime.forced) throw belowActivationLine(snapshot, 'compress_context')
   const prepared = args.usePrepared === true ? deps.warm?.peek(session, runtime.anchor) ?? null : null

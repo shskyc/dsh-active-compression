@@ -32,11 +32,18 @@ import {
   takeSnapshot,
   type AccRuntime,
 } from './runtime.ts'
-import { createAccTools } from './tools.ts'
+import { concurrentCompressReason, createAccTools } from './tools.ts'
 import { observeFreshShadow } from './fresh-shadow.ts'
 import { WarmHandoffManager } from './warm-handoff.ts'
 import { externalizeToolText } from './ingest-host.ts'
 import { openTombstoneStore } from './tombstone.ts'
+
+/** 摄取外置不处理的工具：读/写/编辑原始内容必须保真，ACC 与宿主控制工具亦不外置。 */
+export const INGEST_EXCLUDED_TOOLS: ReadonlySet<string> = new Set([
+  'context_status', 'compress_context', 'read_archived_tool', 'search_archived_tools', 'read_archived_image',
+  'memory_search', 'memory_read_scene', 'conversation_search', 'skill',
+  'read', 'read_file', 'view', 'fs_read', 'str_replace_editor', 'write', 'edit', 'todo_write', 'job_kill', 'job_list',
+])
 
 export const name = 'active-compression'
 export const inject = ['sessions', 'agents', 'tools', 'tokenMeter', 'sessionProjections', 'systemPrompt']
@@ -159,13 +166,18 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   // /compact 的注册与卸载只发布 commands/change，错过它会让工具停留在旧资格上。
   ctx.on('commands/change', syncAllAgentTools)
 
-  // 强制轮只放行 compress_context；guard 在审批之后检查，人工批准绕不过。
+  // compress_context 必须单独直接调用；强制轮只放行 compress_context。guard 在审批之后检查，人工批准绕不过。
   ctx.tools.guard((exec) => {
     const agent = exec.agent
     if (agent === undefined || !isAccEligible(ctx, agent)) return undefined
     const runtime = runtimeOf(agent.session)
-    if (!runtime.forced || isDisabled(agent.session)) return undefined
-    if (exec.name === 'compress_context') return undefined
+    if (isDisabled(agent.session)) return undefined
+    if (exec.name === 'compress_context') {
+      const reason = concurrentCompressReason(exec, agent.session)
+      if (reason === undefined) return undefined
+      return { reason, info: { name: 'AccCompactionError', code: 'ACC_CONCURRENT_COMPRESS' } }
+    }
+    if (!runtime.forced) return undefined
     return {
       reason: 'Level-3 forced round: only compress_context is allowed on this step. Call compress_context now with keep (bN short ids from the manifest in the context_status return above) and a summary covering every block you are not keeping.',
       info: { name: 'AccCompactionError', code: 'ACC_FORCED_ROUND' },
@@ -190,10 +202,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
   })
 
-  const ingestControlTools = new Set([
-    'context_status', 'compress_context', 'read_archived_tool', 'search_archived_tools', 'read_archived_image',
-    'memory_search', 'memory_read_scene', 'conversation_search', 'skill',
-  ])
   // 摄取时外置发生在工具刚返回、结果尚未落盘进入模型之前；只改这次新结果，不触碰旧前缀。
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
@@ -201,7 +209,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const current = readResolved()
     const agent = exec.agent
     if (!current.ingestExternalize || exec.signal.aborted || agent === undefined || !isAccEligible(ctx, agent)) return decision
-    if (ingestControlTools.has(exec.name)) return decision
+    if (INGEST_EXCLUDED_TOOLS.has(exec.name)) return decision
     const content = decision.content ?? result.content
     if (content.length !== 1) return decision
     const only = content[0] as { type?: unknown; text?: unknown } | undefined

@@ -245,8 +245,8 @@ export function planWrites(
     const resultsLeave = entry.message.content.every((block) => {
       if (block.type !== 'tool-call') return true
       const result = resultsByCall.get(block.id)
-      // 显式目标按 targets 处理；顺手清理旧残桩时，不动保护集合里的残桩，避免打破保护尾。
-      if (result === undefined) return true
+      // 结果尚未落盘（如同一批并发执行中的工具）时调用方与迟到结果都还在，不能当成已离开整删调用壳。
+      if (result === undefined) return false
       if (result.node.stub) return !protectedSeqs.has(result.node.seq)
       return result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
     })

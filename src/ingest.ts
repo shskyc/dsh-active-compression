@@ -10,6 +10,8 @@ export const INGEST_DEFAULT_MIN_CHARS = 8_192
 export const INGEST_TEXT_DEFAULT_MIN_CHARS = 49_152
 /** 结构化摘要（不含归档指针）的字符上限。 */
 export const INGEST_SUMMARY_MAX_CHARS = 3_600
+/** 外置指针相对原文的最大字符保留比（避免收益太小却多一次取回往返）。 */
+export const INGEST_MAX_RETAIN_RATIO = 0.85
 /** 已外置结果的稳定识别前缀；后续压缩遇到它时保留其恢复指针。 */
 export const ACC_INGEST_MARKER = '[ACC ingested result externalized'
 
@@ -370,6 +372,6 @@ export function planIngestReplacement(input: {
   const threshold = effectiveIngestMinChars(reduction.reducer, minChars, input.textMinChars ?? INGEST_TEXT_DEFAULT_MIN_CHARS)
   if (Array.from(input.raw).length < threshold) return null
   const pointer = renderIngestPointer({ ...input, reduction })
-  if (!reduction.worthExternalizing || pointer.length >= input.raw.length) return null
+  if (!reduction.worthExternalizing || pointer.length > input.raw.length * INGEST_MAX_RETAIN_RATIO) return null
   return { pointer, reduction }
 }
