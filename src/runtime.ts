@@ -305,7 +305,7 @@ export function compressContext(
     }).map(block => `b${block.number}`)
     if (stale.length > 0) {
       throw new AccCompactionError(
-        `Stale compression manifest: ${stale.join(', ')} are no longer compressible candidates (e.g. now in the protected tail). Call context_status to refresh the manifest, then retry compress_context.`,
+        `Stale compression manifest: ${stale.join(', ')} are no longer compressible candidates (e.g. now in the protected tail). Validation is all-or-nothing: call context_status once to refresh the whole manifest, then retry compress_context with the refreshed list.`,
         'ACC_MANIFEST_STALE',
       )
     }

@@ -156,11 +156,13 @@ ACC 0.7 在 normal/strong 摘要之外增加无损工具归档；0.7.1 起已彻
 
 - **并发/嵌套守卫与未落盘结果保护**（第一批）：`compress_context` 若嵌套调用（`parent`/`rootCallId` 不匹配）或与同一 assistant 步骤的其他工具并行，均被 `tools.guard` 与 `runCompress` 双重拦截并抛 `ACC_CONCURRENT_COMPRESS`（强制轮原有 `ACC_FORCED_ROUND` 保持不变）；`planWrites` 对 `result === undefined`（工具结果尚未落盘，例如同批并发工具仍在执行）不再视为已离开 surface，避免提前删除调用壳导致迟到结果变成孤儿配对。
 - **入站外置排除原始读写工具并设净省下限**（第一批）：`INGEST_EXCLUDED_TOOLS` 排除 `read/read_file/view/fs_read/str_replace_editor/write/edit/todo_write/job_kill/job_list` 及原有控制工具，避免 `read` 的大 JSON/长文本在开启 `ingestExternalize` 时被统计摘要替换而需二次取回；外置指针长度须不超过原文的 `INGEST_MAX_RETAIN_RATIO = 0.85`（15% 净省下限）。
-- **普通压缩旧清单重验**（第一批）：`normal` 压缩提交前核对 `manifest.blocks` 是否仍在当前 `view.candidates` 中（防止上下文推进或用户热调大尾部保护区后旧清单把新保护区内的块压掉），失效时抛 `ACC_MANIFEST_STALE` 并提示先调用 `context_status`；`strong` 从当前 `view.candidates` 选块，不受旧清单误拦。
+- **普通压缩旧清单重验**（第一批）：`normal` 压缩提交前核对 `manifest.blocks` 是否仍在当前 `view.candidates` 中（防止上下文推进或用户热调大尾部保护区后旧清单把新保护区内的块压掉），任一块失效即整单拒绝（全有或全无，零写入、不消费清单）并抛 `ACC_MANIFEST_STALE`，提示调用一次 `context_status` 刷新整张清单后重试；`strong` 从当前 `view.candidates` 选块，不受旧清单误拦。
 - **普通压缩左侧 KV 前缀保护**（第二批）：`normal` 下暂缓清理位于本轮首个业务改动之前、且与业务改动之间夹着保留业务节点的旧 `acc-hint` 与纯旧残桩调用壳，避免摘要宿主前移到保留块之前破坏已缓存的左侧前缀；这些延后项可由后续 `strong`（仍保持 0.9.4 的全候选/全提示清理语义）回收。纯残桩壳位于主改动之后或之间只夹其它 hint/残桩时照常清理。
 - **FIFO 工具配对**（第二批）：新增 `pairToolEntries` 按 surface 顺序一对一 FIFO 绑定 `tool-call` 块与结果，替代按 `toolCallId` 字符串建 Map 的覆盖式查找，避免宿主允许跨 turn 重复 `toolCallId` 时删错调用壳、留下孤儿 live 结果；调用↔结果配对移除判定统一改用该双向映射。
 
-验证：本机 DSH `0.4.0-alpha.1` 依赖下 `tsc -b` 通过，Vitest 全量 **31 文件 / 244 项全部通过**（第一批新增 8 项，第二批新增 3 项）。本候选包在隔离干净目录基于提交加既有 DSH0.4 `agent/request-finish` 兼容改动构建，版本命名 `0.9.5`；桌面当前安装的 `0.9.4` 未被改动。
+验证：本机 DSH `0.4.0-alpha.1` 依赖下 `tsc -b` 通过，Vitest 全量 **31 文件 / 244 项全部通过**（第一批新增 8 项，第二批新增 3 项）。本候选包在隔离干净目录基于提交加既有 DSH0.4 `agent/request-finish` 兼容改动构建；已安装到 desktop 并重启运行，随后独立测试会话完成 T1–T8 与长会话离线回放专项验收（0 个插件逻辑缺陷，见 `D:\temp\20261225\ACC-0.9.5更新测试报告.md`）。
+
+> 构建顺序说明（clean checkout）：全新解压、尚无 `lib/` 目录时，请先执行 `node scripts/build.mjs`（或 `pnpm run build`），不要先直接跑裸 `tsc -b`：`scripts/build.mjs` 会先把 `generated/*` 预生成声明拷入 `lib/`，再执行 `tsc -b` 与 Host/Client 打包；若跳过这一步直接跑裸 `tsc -b`，`src/client/index.ts` 通过包名引用的 `dsh-active-compression/remote`（指向 `./lib/typert.remote-client.d.ts`）会因声明尚未就位而报 `TS2307`。预拷 `generated/*` 到 `lib/` 后或直接执行 `build.mjs` 后再跑 `tsc -b` 均通过。
 
 ### 0.9.4（本地候选）：长会话强压与提示/残桩累积修复
 
