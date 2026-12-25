@@ -15,7 +15,8 @@ import type { ContentBlock, Message, MessageSourceMap, ToolResultMessage } from 
 import { createDeveloperMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import { SessionSeq, type SessionEventInput } from '@deepseek-ai/dsh-session'
-import type { AccBlock, AccEntry, AccPricing, AccView } from './blocks.ts'
+import type { AccBlock, AccPricing, AccView } from './blocks.ts'
+import { pairToolEntries } from './blocks.ts'
 import type { AccBlockPart, AccCompressData, AccRange, AccRewrite } from './projection.ts'
 import type { AccFoldState, AccNode, ToolResultRest } from './rebuild.ts'
 
@@ -221,36 +222,44 @@ export function planWrites(
       for (const block of entry.blocks) targets.add(blockId(block.ref.seq, block.ref.part))
     }
   }
-  const resultsByCall = new Map<string, AccEntry>()
-  for (const entry of view.entries) {
-    if (entry.message.role === 'tool') resultsByCall.set(entry.message.toolCallId, entry)
-  }
+  // 按 surface 顺序一对一 FIFO 配对，防止跨 turn 重复 toolCallId 时 Map 覆盖导致删错调用壳、留下孤儿结果。
+  const pairing = pairToolEntries(view.entries)
 
   // 第一遍决定哪些调用方整条移除：删完只剩工具调用，且这些调用回答的结果全部离开 surface。
   // 部分结果被压、部分保留的调用方必须留下，被压的结果换成残桩以保持宿主工具配对。
   // 非保护区的旧残桩允许随整组一起清掉；只要组内有一个 live 结果留下，该组旧残桩就不动。
   const callersToRemove = new Set<SessionSeq>()
-  const knownCalls = new Set<string>()
+  const deferredStubCallerIndices: number[] = []
   const protectedSeqs = new Set(
     view.entries.filter((_, index) => view.protectedIndices.has(index)).map(entry => entry.node.seq),
   )
-  for (const entry of view.entries) {
+  for (const [index, entry] of view.entries.entries()) {
     if (entry.message.role !== 'assistant') continue
-    for (const block of entry.message.content) {
-      if (block.type === 'tool-call') knownCalls.add(block.id)
-    }
     const dropReasoning = entry.blocks.some(block => block.ref.part === 'reasoning' && targets.has(blockId(block.ref.seq, 'reasoning')))
     const dropText = entry.blocks.some(block => block.ref.part === 'text' && targets.has(blockId(block.ref.seq, 'text')))
     const rest = remainingBlocks(entry.message, dropReasoning, dropText)
+    let hasStubResult = false
+    let hasLiveTargetedResult = false
     const resultsLeave = entry.message.content.every((block) => {
       if (block.type !== 'tool-call') return true
-      const result = resultsByCall.get(block.id)
+      const result = pairing.resultForCall.get(block)
       // 结果尚未落盘（如同一批并发执行中的工具）时调用方与迟到结果都还在，不能当成已离开整删调用壳。
       if (result === undefined) return false
-      if (result.node.stub) return !protectedSeqs.has(result.node.seq)
-      return result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
+      if (result.node.stub) {
+        hasStubResult = true
+        return !protectedSeqs.has(result.node.seq) && !protectedSeqs.has(entry.node.seq)
+      }
+      const leaves = result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
+      if (leaves) hasLiveTargetedResult = true
+      return leaves
     })
-    if (rest.every(block => block.type === 'tool-call') && resultsLeave) callersToRemove.add(entry.node.seq)
+    if (!rest.every(block => block.type === 'tool-call') || !resultsLeave) continue
+    // normal 下纯旧残桩组暂缓到首个业务改动位置确定后再决定，避免跨越保留业务块前移摘要宿点、打断左侧前缀。
+    if (!strong && hasStubResult && !hasLiveTargetedResult && !dropReasoning && !dropText) {
+      deferredStubCallerIndices.push(index)
+      continue
+    }
+    callersToRemove.add(entry.node.seq)
   }
 
   const removed = new Set<SessionSeq>()
@@ -259,20 +268,27 @@ export function planWrites(
   const compressedBlocks: AccBlock[] = []
   const supersedes: SessionSeq[] = []
   let supersededTokens = 0
+  let firstPrimaryMutationIndex = -1
+  const markPrimaryMutation = (index: number): void => {
+    if (firstPrimaryMutationIndex === -1) firstPrimaryMutationIndex = index
+  }
+  const deferredHintIndices: number[] = []
   for (const [index, entry] of view.entries.entries()) {
     const dropped = entry.blocks.filter(block => targets.has(blockId(block.ref.seq, block.ref.part)))
     compressedBlocks.push(...dropped)
     const inFrozen = strong && index <= view.zoneEdge
     if (entry.message.role === 'assistant') {
       if (callersToRemove.has(entry.node.seq)) {
+        markPrimaryMutation(index)
         removed.add(entry.node.seq)
         for (const block of entry.message.content) {
           if (block.type === 'tool-call') {
-            const result = resultsByCall.get(block.id)
+            const result = pairing.resultForCall.get(block)
             if (result !== undefined) removed.add(result.node.seq)
           }
         }
       } else if (dropped.length > 0) {
+        markPrimaryMutation(index)
         rewrites.push({
           seq: entry.node.seq,
           dropReasoning: dropped.some(block => block.ref.part === 'reasoning'),
@@ -285,21 +301,56 @@ export function planWrites(
       // 已随整组调用方移除的结果不能再塞进残桩，否则会把已删节点换成残桩而破坏配对。
       if (removed.has(entry.node.seq) || dropped.length === 0) continue
       // 调用方留下的结果不置空，换成残桩；孤儿结果照常整节点移除。
-      if (!knownCalls.has(entry.message.toolCallId)) removed.add(entry.node.seq)
+      markPrimaryMutation(index)
+      if (!pairing.callForResultSeq.has(entry.node.seq)) removed.add(entry.node.seq)
       else stubbed.push({ node: entry.node, message: entry.message })
       continue
     }
-    // acc-hint 永不作为候选，但含完整清单的长提示若跨多次压缩留存会越积越多：每次压缩清掉全部旧 hint。
-    // 下一 pre-step 会生成新的提示；压缩期间当前 hint 已完成传达强压清单的任务。
     const sourceKind = (entry.message.source as { kind?: string } | undefined)?.kind
     const isHint = entry.message.role !== 'system' && sourceKind === 'acc-hint'
-    // 冻结区里不持有块的节点（旧摘要、提示、原生检查点）整节点移除；system 节点不动。
-    if (dropped.length > 0 || isHint || (inFrozen && entry.blocks.length === 0 && entry.message.role !== 'system')) {
+    if (dropped.length > 0) markPrimaryMutation(index)
+    // 非冻结的旧 hint 延后到前缀边界判定；冻结区既有清理行为保持不变。
+    if (isHint && dropped.length === 0 && !inFrozen) {
+      deferredHintIndices.push(index)
+    } else if (dropped.length > 0 || isHint || (inFrozen && entry.blocks.length === 0 && entry.message.role !== 'system')) {
       removed.add(entry.node.seq)
       if (entry.summary) {
         supersedes.push(entry.node.seq)
         supersededTokens += entry.tokens
       }
+    }
+  }
+
+  // 非冻结区的前缀保护：若待清理的旧 hint 或纯残桩壳位于本轮业务改动之前且中间夹着保留的业务节点，
+  // 现在删它会让摘要宿点越过那些保留节点、破坏左侧 KV 前缀，因此留给后续 strong 再清。
+  const canCleanWithoutBreakingPrefix = (candidateIndex: number): boolean => {
+    if (strong || candidateIndex <= view.zoneEdge) return true
+    if (firstPrimaryMutationIndex === -1 || candidateIndex >= firstPrimaryMutationIndex) return true
+    for (let cursor = candidateIndex + 1; cursor < firstPrimaryMutationIndex; cursor++) {
+      const between = view.entries[cursor]
+      if (between === undefined || removed.has(between.node.seq)) continue
+      if (between.message.source.kind === 'acc-hint') continue
+      if (between.message.role === 'tool' && between.node.stub) continue
+      return false
+    }
+    return true
+  }
+  for (let i = deferredStubCallerIndices.length - 1; i >= 0; i -= 1) {
+    const callerIndex = deferredStubCallerIndices[i]!
+    if (!canCleanWithoutBreakingPrefix(callerIndex)) continue
+    const callerEntry = view.entries[callerIndex]
+    if (callerEntry === undefined) continue
+    removed.add(callerEntry.node.seq)
+    for (const block of callerEntry.message.content) {
+      if (block.type !== 'tool-call') continue
+      const result = pairing.resultForCall.get(block)
+      if (result !== undefined) removed.add(result.node.seq)
+    }
+  }
+  for (const hintIndex of deferredHintIndices) {
+    if (canCleanWithoutBreakingPrefix(hintIndex)) {
+      const entry = view.entries[hintIndex]
+      if (entry !== undefined) removed.add(entry.node.seq)
     }
   }
 

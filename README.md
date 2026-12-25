@@ -150,6 +150,18 @@ ACC 0.7 在 normal/strong 摘要之外增加无损工具归档；0.7.1 起已彻
 - **归档结构索引与来源检索**：`search_archived_tools(query, maxResults?)` 仅在当前会话的保留归档上检索；归档原文按 Markdown 标题栈、代码围栏、逻辑行和超长行范围切成 ≤4,096 字符块，保存工具/来源行区间/heading/kind。独立 SQLite FTS 表使用词干 BM25 + trigram BM25 RRF 融合，短查询或不支持时回退子串扫描；返回匹配块、分数、来源定位及 `read_archived_tool(id,startLine,maxLines)` 参数。它不返回未框选原文、不扩为跨会话搜索；精确全文/切片仍由既有只读工具提供。
 - 两个开关均在设置页“压缩预算”顶部并在 Host 热生效。默认仅启用确定性工作账本；摄取外置是有损于当前视图但可无损恢复的 opt-in 实验，不等同自动小刀；未引入自动前缀清扫或 Fresh 实际替换。
 
+### 0.9.5（本地候选）：并发/旧清单/入站保真加固与普通压缩前缀/FIFO 配对保护
+
+在不引入新算法、不改变任何默认配置的前提下，移植作者上游 v0.8.1 中经对照评估适合本机 fork 的 5 项小机制（保留本机已有的 `post-execute` 摄取外置、工作账本、`warmHandoff`、`mediaArchive` 和 0.9.4 强压全候选清理逻辑）：
+
+- **并发/嵌套守卫与未落盘结果保护**（第一批）：`compress_context` 若嵌套调用（`parent`/`rootCallId` 不匹配）或与同一 assistant 步骤的其他工具并行，均被 `tools.guard` 与 `runCompress` 双重拦截并抛 `ACC_CONCURRENT_COMPRESS`（强制轮原有 `ACC_FORCED_ROUND` 保持不变）；`planWrites` 对 `result === undefined`（工具结果尚未落盘，例如同批并发工具仍在执行）不再视为已离开 surface，避免提前删除调用壳导致迟到结果变成孤儿配对。
+- **入站外置排除原始读写工具并设净省下限**（第一批）：`INGEST_EXCLUDED_TOOLS` 排除 `read/read_file/view/fs_read/str_replace_editor/write/edit/todo_write/job_kill/job_list` 及原有控制工具，避免 `read` 的大 JSON/长文本在开启 `ingestExternalize` 时被统计摘要替换而需二次取回；外置指针长度须不超过原文的 `INGEST_MAX_RETAIN_RATIO = 0.85`（15% 净省下限）。
+- **普通压缩旧清单重验**（第一批）：`normal` 压缩提交前核对 `manifest.blocks` 是否仍在当前 `view.candidates` 中（防止上下文推进或用户热调大尾部保护区后旧清单把新保护区内的块压掉），失效时抛 `ACC_MANIFEST_STALE` 并提示先调用 `context_status`；`strong` 从当前 `view.candidates` 选块，不受旧清单误拦。
+- **普通压缩左侧 KV 前缀保护**（第二批）：`normal` 下暂缓清理位于本轮首个业务改动之前、且与业务改动之间夹着保留业务节点的旧 `acc-hint` 与纯旧残桩调用壳，避免摘要宿主前移到保留块之前破坏已缓存的左侧前缀；这些延后项可由后续 `strong`（仍保持 0.9.4 的全候选/全提示清理语义）回收。纯残桩壳位于主改动之后或之间只夹其它 hint/残桩时照常清理。
+- **FIFO 工具配对**（第二批）：新增 `pairToolEntries` 按 surface 顺序一对一 FIFO 绑定 `tool-call` 块与结果，替代按 `toolCallId` 字符串建 Map 的覆盖式查找，避免宿主允许跨 turn 重复 `toolCallId` 时删错调用壳、留下孤儿 live 结果；调用↔结果配对移除判定统一改用该双向映射。
+
+验证：本机 DSH `0.4.0-alpha.1` 依赖下 `tsc -b` 通过，Vitest 全量 **31 文件 / 244 项全部通过**（第一批新增 8 项，第二批新增 3 项）。本候选包在隔离干净目录基于提交加既有 DSH0.4 `agent/request-finish` 兼容改动构建，版本命名 `0.9.5`；桌面当前安装的 `0.9.4` 未被改动。
+
 ### 0.9.4（本地候选）：长会话强压与提示/残桩累积修复
 
 真实长会话 `session-dd251877…` 曾出现第 11 次压缩（forced strong）记录仅从 732,548 降到 570,332（provider 实报 prompt 从 730,204 降到 551,878，仅 −24.4%，随后几分钟又回升到 644,140）。对原始日志做宿主 `foldSurface` + ACC 投影重放后确认三个叠加原因：单次只压当轮 manifest 一页（333 块，而候选区约有 1,675 块）；自定义无损墓碑在部分保留时留下的调用壳与残桩不再进候选、且旧逻辑永不整组清理；`acc-hint` 不计入候选块，强压提示携带完整清单（单条可达约 29K 字符）却长期留在摘要之后。

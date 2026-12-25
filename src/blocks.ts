@@ -8,6 +8,7 @@
  */
 
 import type { ContentBlock, Message, ToolCallBlock } from '@deepseek-ai/dsh-llm'
+import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { AccParams } from './plan.ts'
 import type { AccBlockRef } from './projection.ts'
 import type { AccFoldState, AccNode } from './rebuild.ts'
@@ -51,6 +52,45 @@ export interface AccEntry {
   tokens: number
   /** 是否为 ACC 摘要节点。 */
   summary: boolean
+}
+
+/** 一组工具调用与结果的精确位置配对（按 surface 顺序一对一 FIFO 绑定，支持跨 turn 复用相同 `callId`）。 */
+export interface AccToolPairing {
+  /** 每个具体 `tool-call` 块对象对应的结果条目。 */
+  readonly resultForCall: ReadonlyMap<ToolCallBlock, AccEntry>
+  /** 每个 `tool` 结果节点（按唯一 `node.seq`）对应的调用方条目与 `tool-call` 块。 */
+  readonly callForResultSeq: ReadonlyMap<SessionSeq, { readonly caller: AccEntry; readonly block: ToolCallBlock }>
+}
+
+/**
+ * 按 surface 顺序把每条 `tool` 结果绑定到其之前最近一条尚未配对的同 `callId` 调用块。
+ * @param entries - surface 上按模型可见顺序排列的条目列表。
+ * @returns 调用块与结果节点之间的双向精确配对表。
+ */
+export function pairToolEntries(entries: readonly AccEntry[]): AccToolPairing {
+  const pendingByCallId = new Map<string, Array<{ caller: AccEntry; block: ToolCallBlock }>>()
+  const resultForCall = new Map<ToolCallBlock, AccEntry>()
+  const callForResultSeq = new Map<SessionSeq, { readonly caller: AccEntry; readonly block: ToolCallBlock }>()
+  for (const entry of entries) {
+    if (entry.message.role === 'assistant') {
+      for (const block of entry.message.content) {
+        if (block.type !== 'tool-call') continue
+        let queue = pendingByCallId.get(block.id)
+        if (queue === undefined) {
+          queue = []
+          pendingByCallId.set(block.id, queue)
+        }
+        queue.push({ caller: entry, block })
+      }
+    } else if (entry.message.role === 'tool') {
+      const matched = pendingByCallId.get(entry.message.toolCallId)?.shift()
+      if (matched !== undefined) {
+        resultForCall.set(matched.block, entry)
+        callForResultSeq.set(entry.node.seq, matched)
+      }
+    }
+  }
+  return { resultForCall, callForResultSeq }
 }
 
 /** 一次快照的块视图。 */
