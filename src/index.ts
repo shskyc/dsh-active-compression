@@ -30,6 +30,7 @@ import { AccPricingStore } from './pricing-store.ts'
 import { accCompressProjection } from './projection.ts'
 import { accFoldProjectionDefinition } from './rebuild.ts'
 import { AccCompactionRemote } from './remote.ts'
+import { installSubagentOfficialCompaction } from './subagent-official.ts'
 import {
   ACC_FALLBACK_COOLDOWN_STEPS,
   ACC_MAX_FORCED_FAILURES,
@@ -137,6 +138,7 @@ function reportDisabled(ctx: Context, runtime: AccRuntime, reason: string): void
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const readResolved = liveConfigReader(config)
   const initial = readResolved()
+  await installSubagentOfficialCompaction(ctx)
   if (initial.imageCompression) {
     ctx.inject(['attachments'], (child) => {
       installImageRequestClamp(child, imageClampPolicyOf(initial))
